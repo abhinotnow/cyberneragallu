@@ -1,0 +1,210 @@
+"""Analysis pipeline orchestration (Owner: Developer 3).
+
+APK -> validation -> static (cached by SHA-256) -> [Google Play (ON only) || dynamic lookup]
+    -> risk evaluation -> LLM / deterministic report.
+Each request gets its own analysis_id and its own report; only static results are reused.
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import logging
+import shutil
+import threading
+import uuid
+from pathlib import Path
+from typing import Callable, Optional
+
+from . import cache, dynamic, google_play, llm, risk
+from .config import settings
+from .schemas import MODE_LABEL_OFF, MODE_LABEL_ON, AnalysisResult, AppInfo, Stage, StaticAnalysis, utcnow
+from .static.androguard_engine import ApkValidationError, extract_icon, extract_identity, parse_apk
+from .static.engine import run_static_analysis
+
+log = logging.getLogger(__name__)
+
+STAGE_DEFS = [
+    ("validation", "File validation"),
+    ("static_analysis", "Static analysis"),
+    ("google_verification", "Google Play cross-verification"),
+    ("dynamic_analysis", "Dynamic analysis evidence"),
+    ("risk_evaluation", "Risk evaluation"),
+    ("report_generation", "Report generation"),
+]
+
+JOBS: dict[str, AnalysisResult] = {}
+_LOCK = threading.RLock()
+_PARALLEL = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="stage")
+
+
+def new_job(google_enabled: bool, source: str, sha256: str = "") -> AnalysisResult:
+    job = AnalysisResult(
+        analysis_id=uuid.uuid4().hex,
+        sha256=sha256,
+        google_verification_enabled=google_enabled,
+        mode_label=MODE_LABEL_ON if google_enabled else MODE_LABEL_OFF,
+        source=source,  # type: ignore[arg-type]
+        stages=[Stage(key=k, label=l) for k, l in STAGE_DEFS],
+    )
+    if not google_enabled:
+        job.google_play = google_play.skipped()
+    with _LOCK:
+        JOBS[job.analysis_id] = job
+    return job
+
+
+def get_job(analysis_id: str) -> Optional[AnalysisResult]:
+    with _LOCK:
+        job = JOBS.get(analysis_id)
+        if job is not None:
+            return job.model_copy(deep=True)
+    return cache.load_report(analysis_id)
+
+
+def _stage(job: AnalysisResult, key: str, status: str, detail: str = "") -> None:
+    with _LOCK:
+        for s in job.stages:
+            if s.key == key:
+                s.status = status  # type: ignore[assignment]
+                if detail:
+                    s.detail = detail
+                if status == "running":
+                    s.started_at = utcnow()
+                elif status in ("completed", "skipped", "failed"):
+                    s.finished_at = utcnow()
+                    if s.started_at is None:
+                        s.started_at = s.finished_at
+
+
+def _set(job: AnalysisResult, fn: Callable[[AnalysisResult], None]) -> None:
+    with _LOCK:
+        fn(job)
+
+
+def _fail(job: AnalysisResult, stage_key: str, message: str) -> None:
+    _stage(job, stage_key, "failed", message)
+    with _LOCK:
+        for s in job.stages:
+            if s.status == "pending":
+                s.status = "skipped"
+                s.detail = "Not run because an earlier stage failed."
+        job.status = "failed"
+        job.error = message
+        job.completed_at = utcnow()
+    cache.save_report(job)
+
+
+def run_upload_job(job_id: str, apk_path: Path, file_name: str, hashes: dict) -> None:
+    job = JOBS[job_id]
+    _set(job, lambda j: setattr(j, "status", "running"))
+    try:
+        cached = cache.load_static(hashes["sha256"])
+        # 1. validation ---------------------------------------------------
+        _stage(job, "validation", "running")
+        if cached:
+            app, static, saved_at = cached
+            _stage(job, "validation", "completed", "Valid APK archive; SHA-256 matches a previously analysed APK.")
+        else:
+            try:
+                apk = parse_apk(apk_path)
+            except ApkValidationError as exc:
+                _fail(job, "validation", str(exc))
+                return
+            app = extract_identity(apk, hashes["sha256"], hashes["sha1"], hashes["md5"], hashes["size"], file_name)
+            _stage(job, "validation", "completed", f"Valid APK: {app.package_name}")
+
+        # 2. static -------------------------------------------------------
+        _stage(job, "static_analysis", "running")
+        if cached:
+            static.cached = True
+            _stage(job, "static_analysis", "completed",
+                   f"Reused cached static analysis from {saved_at} (previously analysed; engine: {static.engine}).")
+        else:
+            static = run_static_analysis(apk, apk_path, file_name)
+            icon = extract_icon(apk)
+            if icon:
+                cache.save_icon(app.sha256, *icon)
+            app.icon_available = bool(icon)
+            cache.save_static(app, static)
+            _stage(job, "static_analysis", "completed",
+                   f"{len(static.findings)} findings from {static.engine}; {len(static.permissions)} permissions inspected.")
+        _finish_common(job, app, static)
+    except Exception as exc:  # last-resort guard: never leave a job hanging
+        log.exception("pipeline crashed")
+        running = next((s.key for s in job.stages if s.status == "running"), "report_generation")
+        _fail(job, running, f"Internal error: {type(exc).__name__}: {str(exc)[:200]}")
+    finally:
+        shutil.rmtree(apk_path.parent, ignore_errors=True)  # uploaded APK is deleted after analysis
+
+
+def run_reanalysis_job(job_id: str) -> None:
+    job = JOBS[job_id]
+    _set(job, lambda j: setattr(j, "status", "running"))
+    try:
+        cached = cache.load_static(job.sha256)
+        if not cached:
+            _fail(job, "validation", "Cached static analysis expired. Please upload the APK again.")
+            return
+        app, static, saved_at = cached
+        static.cached = True
+        _stage(job, "validation", "completed", "Re-analysis of a previously validated APK (identified by SHA-256).")
+        _stage(job, "static_analysis", "completed", f"Reused cached static analysis from {saved_at} (previously analysed; engine: {static.engine}).")
+        _finish_common(job, app, static)
+    except Exception as exc:
+        log.exception("reanalysis crashed")
+        _fail(job, "report_generation", f"Internal error: {type(exc).__name__}: {str(exc)[:200]}")
+
+
+def _finish_common(job: AnalysisResult, app: AppInfo, static: StaticAnalysis) -> None:
+    app.icon_url = f"/api/icon/{app.sha256}" if cache.icon_path(app.sha256) else None
+    app.icon_available = bool(app.icon_url)
+    _set(job, lambda j: (setattr(j, "app", app), setattr(j, "static_analysis", static), setattr(j, "sha256", app.sha256)))
+
+    # 3 + 4. Google (ON only) and dynamic lookup in parallel ---------------
+    futures = {}
+    if job.google_verification_enabled:
+        _stage(job, "google_verification", "running")
+        futures["google"] = _PARALLEL.submit(
+            google_play.verify_google_play, app.package_name, app.name, static.certificate.subject, app.icon_available)
+    else:
+        _stage(job, "google_verification", "skipped", "Turned off by the user: no Google Play requests were made.")
+    _stage(job, "dynamic_analysis", "running")
+    futures["dynamic"] = _PARALLEL.submit(dynamic.run_dynamic_lookup, app.sha256)
+
+    if "google" in futures:
+        try:
+            gp = futures["google"].result(timeout=settings.google_play_timeout * 3 + 10)
+        except Exception as exc:
+            gp = google_play.GooglePlayVerification(status="verification_unavailable", message=f"Google Play verification unavailable: {exc}",
+                                                    limitations=list(google_play.BASE_LIMITATIONS))
+        _set(job, lambda j: setattr(j, "google_play", gp))
+        _stage(job, "google_verification", "completed", f"{gp.status.replace('_', ' ')}: {gp.message}"[:300])
+    try:
+        dyn = futures["dynamic"].result(timeout=settings.dynamic_timeout * 3 + 10)
+    except Exception as exc:
+        dyn = dynamic.DynamicAnalysis(status="unavailable", message=f"{dynamic.NOT_PERFORMED} Lookup error: {exc}")
+    _set(job, lambda j: setattr(j, "dynamic_analysis", dyn))
+    _stage(job, "dynamic_analysis", "completed" if dyn.status == "completed" else "skipped", dyn.message)
+
+    # 5. risk -----------------------------------------------------------
+    _stage(job, "risk_evaluation", "running")
+    ra = risk.evaluate(static, dyn, job.google_play, job.google_verification_enabled)
+    _set(job, lambda j: setattr(j, "risk_assessment", ra))
+    _stage(job, "risk_evaluation", "completed", f"{ra.category} ({ra.score}/100)")
+
+    # 6. report ---------------------------------------------------------
+    _stage(job, "report_generation", "running")
+    with _LOCK:
+        snapshot = job.model_copy(deep=True)
+    report = llm.generate_report(snapshot)
+
+    def finish(j: AnalysisResult) -> None:
+        j.report = report
+        j.google_play = snapshot.google_play  # may carry the icon assessment
+        j.status = "completed"
+        j.completed_at = utcnow()
+
+    _set(job, finish)
+    _stage(job, "report_generation", "completed",
+           "AI-assisted explanation generated." if report.generated_by == "llm" else "Deterministic report generated (AI explanation unavailable).")
+    with _LOCK:
+        cache.save_report(job)

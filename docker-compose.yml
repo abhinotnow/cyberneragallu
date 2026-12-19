@@ -1,0 +1,18 @@
+# Local demo stack: analyzer (UI + API) and MobSF. Not tested on the build machine (no Docker there).
+# Start: docker compose up --build   ->  http://localhost:8000
+services:
+  analyzer:
+    build: .
+    ports: ["8000:8000"]
+    env_file: [backend/.env]
+    environment:
+      MOBSF_URL: http://mobsf:8000
+      # MOBSF_API_KEY must match the key MobSF uses (see below / MobSF startup log).
+    depends_on: [mobsf]
+
+  mobsf:
+    image: opensecurity/mobile-security-framework-mobsf:latest
+    ports: ["8008:8000"]
+    environment:
+      # Recent MobSF releases read the REST API key from this variable; otherwise copy it from the MobSF log / API docs page.
+      MOBSF_API_KEY: ${MOBSF_API_KEY:-change-me-local-demo-key}
