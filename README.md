@@ -1,35 +1,65 @@
-# CUDA CARTEL: AI-Assisted Android APK Security Analyzer
+# CUDA CARTEL: AI-Assisted Android APK & Binary Security Analyzer
 
-Theme: **Cybersecurity (Anomaly Detection)**. Team: Pranav Raj, Abhinav, Prathik, Darshitha.
+> **Theme:** Cybersecurity (Anomaly Detection) · **Team:** Pranav Raj, Abhinav, Prathik, Darshitha
 
+Everyday users who sideload Android APKs or inspect suspicious files cannot easily interpret raw scanner output, permission lists, or signer certificates. **CUDA CARTEL** correlates static analysis, optional Google Play identity verification, and hash-only threat intelligence into an **explainable, evidence-linked security report** with both a plain-language **Simple View** and a deep **Technical View**.
+
+> **Core contribution:** We did not invent static or dynamic malware analysis—we built the **correlation, transparent scoring, and presentation of evidence**: explainable warnings, contextual risk, and optional Google Play identity comparison.
+
+---
+
+## How It Works
+
+```mermaid
+flowchart TD
+    U["APK / File Upload"] --> V["Validation (In-Memory)"]
+    V --> S["Static Engine (Androguard + MobSF / Any-File)"]
+    S --> C[("SHA-256 Cache")]
+    S --> GP["Google Play Check (Toggle ON)"]
+    S --> DY["Dynamic Hash Lookup (VT / HA / Triage)"]
+    S --> R["Transparent Risk Engine"]
+    GP --> R
+    DY --> R
+    R --> B["Instant Rule-Based Report"]
+    R --> L["Async LLM + Evidence Validation"]
+    B --> UI["React UI (Simple + Technical) & PDF/JSON"]
+    L --> UI
 ```
-APK upload → validation → static analysis (Androguard, + MobSF when configured, cached by SHA-256)
-           → [Google Play cross-verification (toggle ON only)  ||  dynamic evidence lookup (VirusTotal → Hybrid Analysis → Triage, by hash)]
-           → transparent risk engine → LLM explanation (or deterministic fallback) → report (Simple + Technical)
-```
 
-What we contribute is the **correlation and presentation of evidence**: explainable warnings, contextual risk,
-and optional Google Play identity comparison. We did not invent static or dynamic malware analysis.
+### Why It Stands Out for Judges
+- **Instant + Non-Blocking AI:** A deterministic rule-based report appears ~1 second after upload; when an LLM (Gemini or Claude) is configured, it enriches the explanation asynchronously with **strict JSON-schema output**, **evidence-ID validation** (hallucinated IDs are dropped), and **multimodal icon comparison** when Google Play verification is ON.
+- **Google Play Verification Toggle (ON vs. OFF):**
+  - **OFF:** Zero network calls to Google; pure offline static + optional hash lookup.
+  - **ON:** Checks exact package ID first, then searches by app name to catch **brand impersonation** (e.g., an APK named *"WhatsApp"* under a mismatched package name) and compares app icons side by side.
+- **Any-File Static Engine:** Beyond APKs (`.apk`, `.xapk`, `.apks`, `.apkm`), it inspects **ELF, Windows PE, Mach-O, DEX, scripts, PDFs, Office macros/templates, JARs, and password-protected ZIPs** (auto-trying `infected` for MalwareBazaar samples).
+- **Safety by Design:** Samples are parsed as data and **never executed**. Archives and decrypted payloads are analysed **in memory** so host AV does not quarantine them mid-scan; APKs are never uploaded to Google or third-party sandboxes, and APK strings are treated as untrusted data in LLM prompts.
 
-## Integration status (be honest in the demo)
+---
 
-| Component | Status |
-|---|---|
-| Static analysis: Androguard (manifest, permissions, components, certificate, DEX indicators, URLs/IPs, packers) | ✅ working, tested |
-| Static analysis: MobSF REST (`/api/v1/upload` → `/scan` → `/report_json`) merged on top | ✅ working, tested against MobSF in Docker (port 8008). Switches on when `MOBSF_URL` + `MOBSF_API_KEY` are set |
-| Google Play cross-verification ON/OFF | ✅ working, tested offline + live against play.google.com |
-| Risk engine (documented weights, caps, de-duplication) | ✅ working, tested |
-| LLM explanation (Gemini or Claude, JSON-schema output, evidence-ID validation, multimodal icon comparison) | ✅ working live with Gemini, both modes; Claude path mock-tested only. **Non-blocking**: the rule-based report is shown about 1 s after upload and the AI explanation replaces it when ready. Gemini gets a total time budget (`LLM_TIMEOUT`), low thinking (`LLM_THINKING`), and switches to `LLM_FALLBACK_MODELS` (default `gemini-3.1-flash-lite`) on quota errors, overload or slowness. Free-tier keys allow only 20 requests/day per model and are often overloaded |
-| Dynamic analysis (existing-report lookup by SHA-256 on VirusTotal, Hybrid Analysis, Triage; first with a report wins; APK never uploaded) | ✅ VirusTotal tested live; Hybrid Analysis / Triage mock-tested only. Shows "Dynamic analysis was not performed for this scan." |
-| React UI (upload, toggle, real stage progress, Simple/Technical views, side-by-side icons, JSON download, toggle-and-reanalyse) | ✅ working, checked in browser |
-| Any-file static analysis (ELF, Windows PE, Mach-O, DEX, scripts, PDF, Office macros/templates, JAR, archives) with behaviour rules, packing/disguise checks and file-structure tables | ✅ working, tested (unit tests + a real MalwareBazaar Mirai downloader for MIPS) |
-| Docker image / compose | ⚠️ written, not built |
+## Integration & Verification Status
 
-Full results: [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md). Scoring rules: [docs/RISK_SCORING.md](docs/RISK_SCORING.md).
+Full test logs: [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) · Scoring weights & rules: [docs/RISK_SCORING.md](docs/RISK_SCORING.md)
 
-## Run locally (Windows PowerShell; macOS/Linux use `.venv/bin/python`)
+| Component | Status | Verification |
+|---|---|---|
+| **Static Analysis (Androguard)** | ✅ Working | Manifest, permissions, components, certificates, DEX indicators, URLs/IPs, packers |
+| **Static Analysis (MobSF REST)** | ✅ Working | Tested live against MobSF in Docker (`:8008`); merges findings when `MOBSF_URL` + `MOBSF_API_KEY` are set |
+| **Google Play Cross-Verification** | ✅ Working | Tested offline (fakes) and live 3× against `play.google.com` |
+| **Transparent Risk Engine** | ✅ Working | Documented weights, category caps, and de-duplication |
+| **LLM Explanation (Gemini / Claude)** | ✅ Working | Tested live with Gemini (both modes + multimodal icon comparison); Claude path mock-tested; falls back on quota/timeout (`LLM_TIMEOUT`, `LLM_THINKING`, `LLM_FALLBACK_MODELS`) |
+| **Dynamic Hash Lookup** | ✅ Working | SHA-256 lookup only (VirusTotal → Hybrid Analysis → Triage; APK never uploaded). VirusTotal tested live; Hybrid Analysis & Triage mock-tested |
+| **Any-File Static Engine** | ✅ Working | ELF (`pyelftools`), PE (`pefile`), Office macros (`oletools`), PDF, scripts, archives; tested with unit tests + MalwareBazaar Mirai MIPS sample |
+| **React UI & Exports** | ✅ Working | Real-time stage progress, Simple/Technical views, side-by-side icons, toggle-and-reanalyse, 6-page PDF & JSON downloads |
+| **Automated Test Suite** | ✅ Passing | `pytest`: 15 mandatory tests + extended input/PDF tests passing offline |
+| **Docker Image / Compose** | ⚠️ Written | `Dockerfile` and `docker-compose.yml` provided, not yet built |
 
-Backend (Python 3.11+; 3.13 used):
+---
+
+## Run Locally (Windows PowerShell)
+
+> On macOS/Linux, replace `.venv\Scripts\python` with `.venv/bin/python`.
+
+### 1. Backend (Python 3.11+)
 
 ```powershell
 cd backend
@@ -39,90 +69,99 @@ copy .env.example .env      # optional: add LLM / MobSF / dynamic-provider keys
 .venv\Scripts\python -m uvicorn app.main:app --port 8000
 ```
 
-Frontend, either way:
+### 2. Frontend
 
-* **Single port (demo):** `cd frontend; npm install; npm run build`. FastAPI then serves the UI at http://localhost:8000.
-* **Dev with hot reload:** `cd frontend; npm install; npm run dev`, then open http://localhost:5173 (proxies `/api` to :8000).
+* **Single port (recommended for demo):**
+  ```powershell
+  cd frontend
+  npm install
+  npm run build
+  ```
+  FastAPI serves the built UI at **http://localhost:8000**.
 
-Test APKs: `backend\.venv\Scripts\python backend\tests\fixtures\build_apks.py` writes `backend/tests/fixtures/out/`:
-`benign_notes.apk`, `suspicious_fake_messenger.apk` (named "WhatsApp", banking-trojan-style capabilities, no runnable code),
-`listed_wikipedia_like.apk`, and two invalid files.
+* **Dev mode (hot reload):**
+  ```powershell
+  cd frontend
+  npm install
+  npm run dev
+  ```
+  Open **http://localhost:5173** (proxies `/api` to `:8000`).
 
-Tests: `cd backend; .venv\Scripts\python -m pytest -v` (offline) and `.venv\Scripts\python tests\live_google_check.py` (live Google).
+### 3. Test Fixtures & Automated Tests
 
-### Optional integrations
+```powershell
+# Generate synthetic demo APKs in backend/tests/fixtures/out/:
+# benign_notes.apk, suspicious_fake_messenger.apk, listed_wikipedia_like.apk, and invalid files
+backend\.venv\Scripts\python backend\tests\fixtures\build_apks.py
 
-* **LLM:** `LLM_PROVIDER=anthropic`, `LLM_API_KEY=...`, `LLM_MODEL=claude-opus-5-5`. Other providers can be added in `app/llm.py::_call_provider`.
-* **MobSF:** `docker run -p 8008:8000 opensecurity/mobile-security-framework-mobsf:latest`, then `MOBSF_URL=http://127.0.0.1:8008` and `MOBSF_API_KEY=<key from MobSF>`.
-* **Dynamic:** any of `VIRUSTOTAL_API_KEY`, `HYBRID_ANALYSIS_API_KEY`, `TRIAGE_API_KEY` (hash lookup only, tried in that order).
-* Or `docker compose up --build` (needs `backend/.env`).
+# Run offline pytest suite and live Google Play check
+cd backend
+.venv\Scripts\python -m pytest -v
+.venv\Scripts\python tests\live_google_check.py
+```
 
+### Optional Integrations (`backend/.env`)
 
-## Accepted inputs
+* **LLM:** `LLM_PROVIDER=gemini` (or `anthropic`), `LLM_API_KEY=...`, `LLM_MODEL=...`. Additional providers can be wired in `app/llm.py::_call_provider`.
+* **MobSF:** `docker run -p 8008:8000 opensecurity/mobile-security-framework-mobsf:latest`, then set `MOBSF_URL=http://127.0.0.1:8008` and `MOBSF_API_KEY=<key from MobSF>`.
+* **Dynamic Hash Lookup:** Any of `VIRUSTOTAL_API_KEY`, `HYBRID_ANALYSIS_API_KEY`, `TRIAGE_API_KEY` (tried in that order; SHA-256 lookup only).
+* **Docker Compose:** `docker compose up --build` (requires `backend/.env`).
 
-| Input | What happens |
+---
+
+## Accepted Inputs
+
+| Input | Behaviour |
 |---|---|
-| `.apk` (or any ZIP containing `AndroidManifest.xml`) | Android engine: MobSF + Androguard, optional Google Play check |
-| `.xapk` / `.apks` / `.apkm` (split-APK bundles) | The base APK is extracted and analysed; config/split APKs are listed in the note |
-| `.zip` | An APK inside is preferred; otherwise the most relevant file (executable > script > document > other) is analysed with the file engine, and the note lists what was skipped |
-| Password-protected `.zip` (ZipCrypto or AES, e.g. MalwareBazaar downloads) | The password `infected` is tried automatically; another password can be typed in the upload screen |
-| ELF (Linux / Android native / IoT), Windows EXE/DLL, Mach-O, DEX | File engine: pyelftools / pefile parsers (segments, sections + entropy, imports, signature, packers), behaviour rules on strings and imports |
-| Scripts (PowerShell, shell, batch, JS, VBS, Python, HTA…) | Obfuscation, download-and-execute, AMSI bypass, persistence, reverse shells |
-| PDF / Office (`.doc/.docx/.xls/.xlsm`…, RTF) | pdfid-style keyword counts (auto-run JavaScript, /Launch, embedded files); olevba macro analysis, remote templates, DDE |
-| `.jar`, other archives, text, unknown binaries | Class/manifest inspection, archive listing, entropy, strings and indicator extraction |
-| Folder (drag a folder in, or "Choose a folder instead") | Every file is listed (apps, executables and scripts first); one is picked and uploaded |
-| `.aab` | Analysed as an archive, with a note to convert it with `bundletool` for the full Android analysis |
+| `.apk` (or ZIP containing `AndroidManifest.xml`) | Android engine: Androguard (+ MobSF if configured) + optional Google Play check |
+| `.xapk` / `.apks` / `.apkm` (split-APK bundles) | Extracts and analyses the base APK; lists config/split APKs in the note |
+| `.zip` (including ZipCrypto / AES-encrypted) | Prefers an APK inside; otherwise analyses the highest-priority file (executable > script > document). Auto-tries password `infected` or accepts a custom password in the UI |
+| `ELF`, Windows `EXE`/`DLL`, `Mach-O`, `DEX` | `pyelftools` / `pefile` parsers (segments, sections + entropy, imports, signatures, packers) + behaviour rules |
+| Scripts (`.ps1`, `.sh`, `.bat`, `.js`, `.vbs`, `.py`, `.hta`…) | Detects obfuscation, download-and-execute, AMSI bypass, persistence, and reverse shells |
+| PDF & Office (`.doc`/`.docx`/`.xls`/`.xlsm`, RTF) | `pdfid`-style keyword counts (`/JavaScript`, `/Launch`, embedded files); `olevba` macro, remote template, and DDE analysis |
+| `.jar`, other archives, text, unknown binaries | Class/manifest inspection, archive listing, entropy, and string/indicator extraction |
+| Folder (drag-and-drop or *"Choose a folder"*) | Lists all files (apps, executables, scripts first) so you can pick one to upload |
+| `.aab` | Analysed as an archive, with guidance to convert via `bundletool` for full Android analysis |
 
-Uploads and anything decrypted from an archive are analysed **in memory** and never written to disk (host antivirus would otherwise quarantine samples mid-analysis); only APKs are written to a temporary job folder, which is deleted afterwards. Nothing is ever executed. Google Play verification only applies to Android apps.
+> Hashes, cache keys (72 h TTL), and VirusTotal lookups always use the SHA-256 of the **inner analysed file**, not the outer container. Archives enforce entry-count and expanded-size limits.
 
-Hashes, cache and VirusTotal lookups always use the SHA-256 of the APK actually analysed, not of the container. Archives are read with entry-count and expanded-size limits.
+---
 
-## Report download
+## API & Report Exports
 
-`GET /api/report/{id}/pdf` returns a PDF with the risk band, points-by-category chart, top contributions, findings-by-severity bar, key concerns, identity table, Google comparison (ON mode only), dynamic results, evidence appendix, permissions and limitations. `GET /api/report/{id}?download=true` still returns the raw JSON.
-
-## API
+Shared contract: `backend/app/schemas.py` (`AnalysisResult`). OFF mode always sets `google_play.status = "skipped"`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/analyze` | multipart `file` + `google_verification=true\|false` → `analysis_id` (any file type; 400 on empty input or a wrong archive password, 413 over limit) |
-| POST | `/api/reanalyze` | `{"analysis_id", "google_verification"}`: new mode-specific report from cached static results |
-| GET | `/api/analyze/{id}` | status, stages, partial results, final report |
-| GET | `/api/report/{id}` | structured report; `?download=true` for a JSON file |
-| GET | `/api/icon/{sha256}` | icon extracted from the APK |
-| GET | `/api/health` | dependency status |
+| `POST` | `/api/analyze` | Multipart `file` + `google_verification=true\|false` → returns `analysis_id` (`400` on empty input or wrong archive password, `413` over size limit) |
+| `POST` | `/api/reanalyze` | `{"analysis_id", "google_verification"}` → generates a new mode-specific report from cached static results |
+| `GET` | `/api/analyze/{id}` | Returns live status, stage progress, partial results, and final report |
+| `GET` | `/api/report/{id}` | Structured JSON report (`?download=true` for file download) |
+| `GET` | `/api/report/{id}/pdf` | Downloadable PDF report (risk band, category chart, top contributions, severity bar, identity table, dynamic results, evidence appendix) |
+| `GET` | `/api/icon/{sha256}` | Icon extracted from the analysed APK |
+| `GET` | `/api/health` | Dependency & integration status |
 
-Shared contract: `backend/app/schemas.py` (`AnalysisResult`). OFF mode always has `google_play.status = "skipped"`.
+---
 
-## Safety properties
-
-APKs are parsed as data and never executed. Uploads are stored under a random job directory and deleted
-after analysis; only static results and the icon are cached (72 h TTL). The APK is never sent to Google or to a sandbox.
-APK text is treated as untrusted in the LLM prompt (a prompt-injection string is part of the test fixture).
-The LLM cannot change the score or category, and cited evidence IDs are validated. No credentials are hardcoded.
-
-## Team ownership
+## Team Ownership
 
 | Developer | Owns |
 |---|---|
-| 1 · Static analysis | `app/static/` (androguard_engine, mobsf_client, rules, engine) |
-| 2 · Google & dynamic | `app/google_play.py`, `app/dynamic.py` |
-| 3 · Backend & AI | `app/main.py`, `schemas.py`, `pipeline.py`, `risk.py`, `llm.py`, `report.py`, `cache.py`, `config.py` |
-| 4 · Frontend & demo | `frontend/`, this README's demo section |
+| **1 · Static Analysis** | `app/static/` (`androguard_engine`, `mobsf_client`, `rules`, `engine`) |
+| **2 · Google & Dynamic** | `app/google_play.py`, `app/dynamic.py` |
+| **3 · Backend & AI** | `app/main.py`, `schemas.py`, `pipeline.py`, `risk.py`, `llm.py`, `report.py`, `cache.py`, `config.py` |
+| **4 · Frontend & Demo** | `frontend/`, demo script & PDF/UI presentation |
 
-## Demo script (≈5 min)
+---
 
-1. **Problem:** people sideload APKs and cannot read scanner output.
-2. Open http://localhost:8000. Point out the health chips (engine, AI, dynamic) so judges see what is live.
-3. **Verification OFF:** upload `suspicious_fake_messenger.apk`, toggle OFF, Analyse. Walk through the real stages
-   (Google stage shows *skipped*). Report: High Risk, plain-language concerns with evidence chips, precautions,
-   and "What was not checked". Click a chip to jump to the Technical View and the score breakdown.
-4. **Verification ON:** click **Turn Verification ON and Reanalyse**. Static analysis is reused (labelled
-   "Previously analysed"). New section: APK vs Google Play side by side. Name "WhatsApp" matches `com.whatsapp`,
-   but the package differs → *Possible Brand Impersonation*, signing certificate "Not verifiable".
-5. **Contrast:** upload `benign_notes.apk` with ON → *No Matching Listing*, still Low Risk (sideloaded ≠ malicious).
-   Optionally `listed_wikipedia_like.apk` → *Exact Package Listing Found*, which still does not prove authenticity.
-6. **Architecture:** Androguard/MobSF → evidence extraction → optional Google verification → risk engine → LLM → report.
-7. **Close:** the same engine works without Google and gets richer with it; every claim links to evidence.
+## Knowledge Graph (graphify)
 
-Say clearly that the demo APKs are synthetic test fixtures, and state which integrations are configured.
+A persistent codebase knowledge graph has been generated in `graphify-out/` across **43 files** (~37,578 words: 38 code files and 5 documentation/config files):
+
+* **Graph size:** 538 nodes · 1,292 edges · 18 communities (93% `EXTRACTED`, 7% `INFERRED`)
+* **Top god nodes:** `AnalysisResult` (32 edges), `analyse()` (25 edges), `Finding` (24 edges), `wait()` (19 edges), `_finish_common()` (18 edges), `StaticAnalysis` (17 edges), `ReportScreen()` (16 edges)
+* **Key communities:** Cache & Pipeline Orchestration, React Frontend & API Client, Mandatory Test Suite, Any-File Static Scanner, LLM Report & Explanation, Androguard Static Engine, Dynamic Hash Lookup, Google Play Verification, PDF Report Exporter, MobSF Client Integration
+* **Outputs:**
+  * [graphify-out/GRAPH_REPORT.md](graphify-out/GRAPH_REPORT.md) — full audit report, community breakdown, and surprising connections
+  * [graphify-out/graph.html](graphify-out/graph.html) — interactive browser visualization (open directly, no server required)
+  * [graphify-out/graph.json](graphify-out/graph.json) — GraphRAG-ready JSON graph
