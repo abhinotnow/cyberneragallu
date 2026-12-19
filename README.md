@@ -22,6 +22,7 @@ and optional Google Play identity comparison. We did not invent static or dynami
 | LLM explanation (Gemini or Claude, JSON-schema output, evidence-ID validation, multimodal icon comparison) | ✅ working live with Gemini (`gemini-helium`), both modes; Claude path mock-tested only |
 | Dynamic analysis (existing-report lookup by SHA-256 on VirusTotal, Hybrid Analysis, Triage; first with a report wins; APK never uploaded) | ✅ VirusTotal tested live; Hybrid Analysis / Triage mock-tested only. Shows "Dynamic analysis was not performed for this scan." |
 | React UI (upload, toggle, real stage progress, Simple/Technical views, side-by-side icons, JSON download, toggle-and-reanalyse) | ✅ working, checked in browser |
+| Any-file static analysis (ELF, Windows PE, Mach-O, DEX, scripts, PDF, Office macros/templates, JAR, archives) with behaviour rules, packing/disguise checks and file-structure tables | ✅ working, tested (unit tests + a real MalwareBazaar Mirai downloader for MIPS) |
 | Docker image / compose | ⚠️ written, not built |
 
 Full results: [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md). Scoring rules: [docs/RISK_SCORING.md](docs/RISK_SCORING.md).
@@ -61,12 +62,18 @@ Tests: `cd backend; .venv\Scripts\python -m pytest -v` (offline) and `.venv\Scri
 
 | Input | What happens |
 |---|---|
-| `.apk` | Analysed directly |
+| `.apk` (or any ZIP containing `AndroidManifest.xml`) | Android engine: MobSF + Androguard, optional Google Play check |
 | `.xapk` / `.apks` / `.apkm` (split-APK bundles) | The base APK is extracted and analysed; config/split APKs are listed in the note |
-| `.zip` | Searched (including nested folders and one level of nested bundles/zips) for APKs; the base/largest one is analysed, and the report says if others were skipped |
-| Folder (drag a folder in, or "Choose a folder instead") | The browser lists every `.apk/.xapk/.apks/.apkm/.zip` inside; one file is picked and uploaded |
-| `.aab` | Rejected with a message: convert with `bundletool` first |
-| Password-protected `.zip` (ZipCrypto or AES, e.g. MalwareBazaar downloads) | The password `infected` is tried automatically; another password can be typed in the upload screen. Non-Android files inside (ELF, Windows EXE…) are reported by name and type |
+| `.zip` | An APK inside is preferred; otherwise the most relevant file (executable > script > document > other) is analysed with the file engine, and the note lists what was skipped |
+| Password-protected `.zip` (ZipCrypto or AES, e.g. MalwareBazaar downloads) | The password `infected` is tried automatically; another password can be typed in the upload screen |
+| ELF (Linux / Android native / IoT), Windows EXE/DLL, Mach-O, DEX | File engine: pyelftools / pefile parsers (segments, sections + entropy, imports, signature, packers), behaviour rules on strings and imports |
+| Scripts (PowerShell, shell, batch, JS, VBS, Python, HTA…) | Obfuscation, download-and-execute, AMSI bypass, persistence, reverse shells |
+| PDF / Office (`.doc/.docx/.xls/.xlsm`…, RTF) | pdfid-style keyword counts (auto-run JavaScript, /Launch, embedded files); olevba macro analysis, remote templates, DDE |
+| `.jar`, other archives, text, unknown binaries | Class/manifest inspection, archive listing, entropy, strings and indicator extraction |
+| Folder (drag a folder in, or "Choose a folder instead") | Every file is listed (apps, executables and scripts first); one is picked and uploaded |
+| `.aab` | Analysed as an archive, with a note to convert it with `bundletool` for the full Android analysis |
+
+Uploads and anything decrypted from an archive are analysed **in memory** and never written to disk (host antivirus would otherwise quarantine samples mid-analysis); only APKs are written to a temporary job folder, which is deleted afterwards. Nothing is ever executed. Google Play verification only applies to Android apps.
 
 Hashes, cache and VirusTotal lookups always use the SHA-256 of the APK actually analysed, not of the container. Archives are read with entry-count and expanded-size limits.
 
@@ -78,7 +85,7 @@ Hashes, cache and VirusTotal lookups always use the SHA-256 of the APK actually 
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/analyze` | multipart `file` + `google_verification=true\|false` → `analysis_id` (400 on invalid APK, 413 over limit) |
+| POST | `/api/analyze` | multipart `file` + `google_verification=true\|false` → `analysis_id` (any file type; 400 on empty input or a wrong archive password, 413 over limit) |
 | POST | `/api/reanalyze` | `{"analysis_id", "google_verification"}`: new mode-specific report from cached static results |
 | GET | `/api/analyze/{id}` | status, stages, partial results, final report |
 | GET | `/api/report/{id}` | structured report; `?download=true` for a JSON file |

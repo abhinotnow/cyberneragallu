@@ -76,10 +76,17 @@ def _virustotal(sha256: str) -> DynamicAnalysis:
     total = sum(int(v or 0) for k, v in stats.items() if k in ("malicious", "suspicious", "undetected", "harmless"))
     label = ((attrs.get("popular_threat_classification") or {}).get("suggested_threat_label")) or ""
     if malicious or suspicious:
-        add("high" if malicious >= 5 else "medium" if malicious >= 2 else "low",
+        add("critical" if malicious >= 10 else "high" if malicious >= 5 else "medium" if malicious >= 2 else "low",
             f"Antivirus reputation: {malicious}/{total} engines flag this file",
-            "Existing VirusTotal scan results (reputation, not runtime behaviour)." + (f" Suggested label: {label}." if label else ""),
+            "Existing VirusTotal scan results for this exact file (SHA-256 match): independent antivirus engines flag it. "
+            "This is reputation evidence, not observed runtime behaviour." + (f" Suggested label: {label}." if label else ""),
             [f"malicious={malicious}", f"suspicious={suspicious}", f"total={total}"], "dyn:av_reputation")
+        findings[-1].weight = float(min(25.0, 2.0 + 1.6 * malicious))  # scales with how many engines agree
+    if label and malicious >= 3:
+        add("critical" if malicious >= 10 else "high", f"Known malware family: {label}",
+            f"Several antivirus engines classify this exact file as '{label}'.",
+            [f"suggested_threat_label={label}", f"{malicious} engines"], "dyn:family")
+        findings[-1].weight = 10.0 if malicious >= 5 else 6.0
 
     for t in (summary.get("mitre_attack_techniques") or [])[:10]:
         raw = str(t.get("severity", "")).upper()
@@ -103,7 +110,8 @@ def _virustotal(sha256: str) -> DynamicAnalysis:
     msg = (f"Existing VirusTotal report: {malicious}/{total} antivirus engines flag this file"
            + ("; sandbox behaviour summary included." if sandboxed else "; no sandbox behaviour summary is available."))
     return DynamicAnalysis(status="completed", provider=name, score=score, family=[label] if label else [], tags=tags,
-                           report_url=f"https://www.virustotal.com/gui/file/{sha256}/behavior", findings=findings, message=msg)
+                           report_url=f"https://www.virustotal.com/gui/file/{sha256}/behavior", findings=findings, message=msg,
+                           av_malicious=malicious, av_total=total)
 
 
 def _hybrid_analysis(sha256: str) -> DynamicAnalysis:

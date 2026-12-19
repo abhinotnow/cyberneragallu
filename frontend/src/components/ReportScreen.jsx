@@ -4,7 +4,7 @@ import { reportDownloadUrl, reportPdfUrl } from '../api'
 import { CategoryBars, RiskBand, SeverityBar, StatTiles, TopContributions } from './Charts'
 import IdentityComparison from './IdentityComparison'
 import TechnicalView from './TechnicalView'
-import { AppIcon, EvidenceChip, RISK_STYLES, Section } from './ui'
+import { AppIcon, EvidenceChip, RISK_STYLES, Section, formatBytes } from './ui'
 
 export default function ReportScreen({ job, onNew, onToggleReanalyse, busy }) {
   const [tab, setTab] = useState('simple')
@@ -15,6 +15,8 @@ export default function ReportScreen({ job, onNew, onToggleReanalyse, busy }) {
   const risk = RISK_STYLES[ra.category] || RISK_STYLES.Inconclusive
   const nt = rep.non_technical
   const on = job.google_verification_enabled
+  const isFile = (job.static_analysis.artifact || 'android_apk') !== 'android_apk'
+  const fileShort = { elf: 'ELF', pe: 'EXE', macho: 'Mach-O', dex: 'DEX', script: 'Script', pdf: 'PDF', office: 'Office', java_archive: 'JAR', java_class: 'Class', archive: 'Archive', text: 'Text', binary: 'Binary' }[job.static_analysis.artifact]
   const allFindings = [...job.static_analysis.findings, ...(job.dynamic_analysis?.findings || []), ...(job.google_play?.findings || [])]
 
   const showEvidence = (id) => {
@@ -34,9 +36,9 @@ export default function ReportScreen({ job, onNew, onToggleReanalyse, busy }) {
           <button onClick={onNew} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800">
             <Upload className="h-3.5 w-3.5" /> Analyse Again
           </button>
-          <button disabled={busy} onClick={() => onToggleReanalyse(!on)} className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-400/20 disabled:opacity-50">
+          {!isFile && <button disabled={busy} onClick={() => onToggleReanalyse(!on)} className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-400/20 disabled:opacity-50">
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'spin' : ''}`} /> Turn Verification {on ? 'OFF' : 'ON'} and Reanalyse
-          </button>
+          </button>}
           <a href={reportPdfUrl(job.analysis_id)} className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400">
             <Download className="h-3.5 w-3.5" /> Download PDF Report
           </a>
@@ -49,10 +51,12 @@ export default function ReportScreen({ job, onNew, onToggleReanalyse, busy }) {
       {/* Header */}
       <div className="card grid gap-5 p-5 md:grid-cols-[1fr_280px]">
         <div className="flex min-w-0 gap-4">
-          <AppIcon src={job.app.icon_url} alt={`${job.app.name} icon`} size={72} />
+          <AppIcon src={job.app.icon_url} alt={`${job.app.name} icon`} size={72} label={isFile ? fileShort : undefined} />
           <div className="min-w-0">
             <h1 className="break-anywhere text-2xl font-semibold text-white">{job.app.name || '(app name not resolved)'}</h1>
-            <p className="break-anywhere font-mono text-sm text-slate-400">{job.app.package_name} · v{job.app.version_name || '?'}</p>
+            {isFile
+              ? <p className="break-anywhere text-sm text-slate-400">{job.app.file_type} · {formatBytes(job.app.size_bytes)}</p>
+              : <p className="break-anywhere font-mono text-sm text-slate-400">{job.app.package_name} · v{job.app.version_name || '?'}</p>}
             <button onClick={copyHash} className="mt-1 inline-flex max-w-full items-center gap-1.5 font-mono text-[11px] text-slate-500 hover:text-slate-300" title="Copy SHA-256">
               <span className="truncate">SHA-256 {job.app.sha256}</span>
               {copied ? <Check className="h-3 w-3 shrink-0 text-emerald-400" /> : <ClipboardCopy className="h-3 w-3 shrink-0" />}
@@ -97,11 +101,16 @@ export default function ReportScreen({ job, onNew, onToggleReanalyse, busy }) {
             <Section title="What we found" icon={ShieldQuestion}>
               <p className={`text-lg font-semibold ${risk.text}`}>{nt.headline}</p>
               <p className="mt-2 text-sm leading-relaxed text-slate-300">{nt.summary}</p>
-              <p className="mt-3 text-sm leading-relaxed text-slate-400"><span className="font-medium text-slate-300">What the app appears to do: </span>{nt.what_the_app_appears_to_do}</p>
+              <p className="mt-3 text-sm leading-relaxed text-slate-400"><span className="font-medium text-slate-300">{isFile ? 'What the file appears able to do: ' : 'What the app appears to do: '}</span>{nt.what_the_app_appears_to_do}</p>
             </Section>
 
             <Section title="Risk breakdown" icon={BarChart3}>
-              <StatTiles items={[
+              <StatTiles items={isFile ? [
+                { label: 'Findings', value: allFindings.length },
+                { label: 'Behaviour indicators', value: allFindings.filter((f) => f.type === 'behaviour').length },
+                { label: 'Packing / structure', value: allFindings.filter((f) => f.type === 'configuration' || f.type === 'code').length },
+                { label: 'URLs / IPs found', value: job.static_analysis.urls.length + job.static_analysis.ip_addresses.length },
+              ] : [
                 { label: 'Findings', value: allFindings.length },
                 { label: 'Sensitive permissions', value: job.static_analysis.permissions.filter((p) => p.sensitive).length },
                 { label: 'Exported components', value: job.static_analysis.components.filter((c) => c.exported).length },
@@ -110,7 +119,7 @@ export default function ReportScreen({ job, onNew, onToggleReanalyse, busy }) {
               <div className="mt-5 grid gap-6 lg:grid-cols-2">
                 <div>
                   <p className="label mb-3">Where the score comes from (points vs. category cap)</p>
-                  <CategoryBars categoryPoints={ra.category_points} />
+                  <CategoryBars categoryPoints={ra.category_points} isFile={isFile} />
                 </div>
                 <div className="space-y-6">
                   <div>

@@ -11,9 +11,12 @@ const ZONES = [
   { from: 60, to: 100, color: '#dc3c3d', label: 'High risk', range: '60-100 (needs a strong indicator)' },
 ]
 const CAPS = { permissions: 30, permission_combinations: 20, code_indicators: 25, configuration: 15, network: 15, scanner: 12, dynamic: 35, identity: 15 }
+// Generic (non-APK) files: no permissions/components/Play identity; behaviour rules instead.
+const FILE_CAPS = { behaviour: 45, behaviour_combinations: 25, code_indicators: 25, configuration: 15, network: 15, dynamic: 35 }
 const CAT_LABEL = {
   permissions: 'Permissions', permission_combinations: 'Permission combos', code_indicators: 'Code indicators', configuration: 'Configuration',
   network: 'Network', scanner: 'Scanner (MobSF)', dynamic: 'Dynamic (sandbox)', identity: 'Identity (Play)', components: 'Exported components',
+  behaviour: 'Behaviour indicators', behaviour_combinations: 'Behaviour combos',
 }
 
 function Tooltip({ tip }) {
@@ -75,9 +78,9 @@ export function RiskBand({ score, category }) {
 }
 
 /** Points per category against each category's cap (single series, no legend). */
-export function CategoryBars({ categoryPoints }) {
+export function CategoryBars({ categoryPoints, isFile = false }) {
   const [tip, bind] = useTip()
-  const rows = Object.entries(CAPS).map(([k, cap]) => ({ k, cap, v: categoryPoints[k] || 0 })).sort((a, b) => b.v - a.v || b.cap - a.cap)
+  const rows = Object.entries(isFile ? FILE_CAPS : CAPS).map(([k, cap]) => ({ k, cap, v: categoryPoints[k] || 0 })).sort((a, b) => b.v - a.v || b.cap - a.cap)
   const max = Math.max(...rows.map((r) => r.cap))
   return (
     <div data-chart className="relative">

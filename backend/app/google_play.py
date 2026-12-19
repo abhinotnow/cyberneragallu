@@ -246,6 +246,5 @@ def verify_google_play(package_name: str, app_name: str, cert_subject: str = "",
     return done(result)
 
 
-def skipped() -> GooglePlayVerification:
-    return GooglePlayVerification(status="skipped", lookup_method="none",
-                                  message="Google Play cross-verification was turned off for this analysis. No Google services were contacted.")
+def skipped(message: str = "Google Play cross-verification was turned off for this analysis. No Google services were contacted.") -> GooglePlayVerification:
+    return GooglePlayVerification(status="skipped", lookup_method="none", message=message)

@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 from . import cache, dynamic, google_play, llm, risk
 from .config import settings
-from .schemas import MODE_LABEL_OFF, MODE_LABEL_ON, AnalysisResult, AppInfo, Stage, StaticAnalysis, utcnow
+from .schemas import MODE_LABEL_FILE, MODE_LABEL_OFF, MODE_LABEL_ON, AnalysisResult, AppInfo, Stage, StaticAnalysis, utcnow
 from .static.androguard_engine import ApkValidationError, extract_icon, extract_identity, parse_apk
 from .static.engine import run_static_analysis
 
@@ -36,12 +36,13 @@ _LOCK = threading.RLock()
 _PARALLEL = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="stage")
 
 
-def new_job(google_enabled: bool, source: str, sha256: str = "") -> AnalysisResult:
+def new_job(google_enabled: bool, source: str, sha256: str = "", is_apk: bool = True) -> AnalysisResult:
+    google_enabled = google_enabled and is_apk
     job = AnalysisResult(
         analysis_id=uuid.uuid4().hex,
         sha256=sha256,
         google_verification_enabled=google_enabled,
-        mode_label=MODE_LABEL_ON if google_enabled else MODE_LABEL_OFF,
+        mode_label=(MODE_LABEL_ON if google_enabled else MODE_LABEL_OFF) if is_apk else MODE_LABEL_FILE,
         source=source,  # type: ignore[arg-type]
         stages=[Stage(key=k, label=l) for k, l in STAGE_DEFS],
     )
@@ -93,11 +94,15 @@ def _fail(job: AnalysisResult, stage_key: str, message: str) -> None:
     cache.save_report(job)
 
 
-def run_upload_job(job_id: str, apk_path: Path, file_name: str, hashes: dict) -> None:
+def run_upload_job(job_id: str, apk_path, file_name: str, hashes: dict, is_apk: bool = True, note: str = "") -> None:
+    """apk_path: a Path for Android APKs; the raw bytes (never written to disk) for every other file."""
     job = JOBS[job_id]
     _set(job, lambda j: setattr(j, "status", "running"))
     try:
         cached = cache.load_static(hashes["sha256"])
+        if not is_apk:
+            _run_file_job(job, apk_path, file_name, hashes, note, cached)
+            return
         # 1. validation ---------------------------------------------------
         _stage(job, "validation", "running")
         if cached:
@@ -133,7 +138,30 @@ def run_upload_job(job_id: str, apk_path: Path, file_name: str, hashes: dict) ->
         running = next((s.key for s in job.stages if s.status == "running"), "report_generation")
         _fail(job, running, f"Internal error: {type(exc).__name__}: {str(exc)[:200]}")
     finally:
-        shutil.rmtree(apk_path.parent, ignore_errors=True)  # uploaded APK is deleted after analysis
+        if isinstance(apk_path, Path):
+            shutil.rmtree(apk_path.parent, ignore_errors=True)  # uploaded APK is deleted after analysis
+
+
+def _run_file_job(job: AnalysisResult, data: bytes, file_name: str, hashes: dict, note: str, cached) -> None:
+    """Generic (non-APK) file: format detection + format-specific static analysis, then the shared steps."""
+    from . import filescan
+    _stage(job, "validation", "running")
+    if cached and not cached[1].engine.startswith(filescan.ENGINE_ID):
+        cached = None  # produced by an older rule set
+    if cached:
+        app, static, saved_at = cached
+        static.cached = True
+        filescan.refresh_name_findings(app, static, file_name)
+        _stage(job, "validation", "completed", f"{app.file_type or 'File'}; SHA-256 matches a previously analysed file.")
+        _stage(job, "static_analysis", "completed", f"Reused cached static analysis from {saved_at} (previously analysed; engine: {static.engine}).")
+    else:
+        artifact, label = filescan.detect(data, file_name)
+        _stage(job, "validation", "completed", f"Detected format: {label}")
+        _stage(job, "static_analysis", "running")
+        app, static = filescan.analyse(data, file_name, hashes, note)
+        cache.save_static(app, static)
+        _stage(job, "static_analysis", "completed", f"{len(static.findings)} findings from {static.engine}.")
+    _finish_common(job, app, static)
 
 
 def run_reanalysis_job(job_id: str) -> None:
@@ -146,7 +174,7 @@ def run_reanalysis_job(job_id: str) -> None:
             return
         app, static, saved_at = cached
         static.cached = True
-        _stage(job, "validation", "completed", "Re-analysis of a previously validated APK (identified by SHA-256).")
+        _stage(job, "validation", "completed", "Re-analysis of a previously validated file (identified by SHA-256).")
         _stage(job, "static_analysis", "completed", f"Reused cached static analysis from {saved_at} (previously analysed; engine: {static.engine}).")
         _finish_common(job, app, static)
     except Exception as exc:
@@ -161,7 +189,14 @@ def _finish_common(job: AnalysisResult, app: AppInfo, static: StaticAnalysis) ->
 
     # 3 + 4. Google (ON only) and dynamic lookup in parallel ---------------
     futures = {}
-    if job.google_verification_enabled:
+    if static.artifact != "android_apk":
+        def as_file(j: AnalysisResult) -> None:
+            j.google_verification_enabled = False
+            j.mode_label = MODE_LABEL_FILE
+            j.google_play = google_play.skipped("Not applicable: Google Play verification only applies to Android apps. No Google services were contacted.")
+        _set(job, as_file)
+        _stage(job, "google_verification", "skipped", "Not applicable: Google Play verification only applies to Android apps.")
+    elif job.google_verification_enabled:
         _stage(job, "google_verification", "running")
         futures["google"] = _PARALLEL.submit(
             google_play.verify_google_play, app.package_name, app.name, static.certificate.subject, app.icon_available)

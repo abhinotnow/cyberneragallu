@@ -37,7 +37,10 @@ SEV_COLOR = {"critical": CRIT, "high": SERIOUS, "medium": WARN, "low": colors.He
 CAT_COLOR = {"High Risk": CRIT, "Suspicious": SERIOUS, "Low Risk Observed": GOOD, "Inconclusive": NEUTRAL}
 CAT_LABEL = {"permissions": "Permissions", "permission_combinations": "Permission combinations", "code_indicators": "Code indicators",
              "configuration": "Configuration", "network": "Network", "scanner": "Scanner (MobSF)", "dynamic": "Dynamic (sandbox)",
-             "identity": "Identity (Google Play)", "components": "Exported components"}
+             "identity": "Identity (Google Play)", "components": "Exported components",
+             "behaviour": "Behaviour indicators", "behaviour_combinations": "Behaviour combinations"}
+APK_CATS = ("permissions", "permission_combinations", "code_indicators", "configuration", "network", "scanner", "dynamic", "identity")
+FILE_CATS = ("behaviour", "behaviour_combinations", "code_indicators", "configuration", "network", "dynamic")
 
 W = A4[0] - 36 * mm
 ss = getSampleStyleSheet()
@@ -127,16 +130,18 @@ def _table(rows, widths, header=True):
 
 def build_pdf(job: AnalysisResult) -> bytes:
     buf = io.BytesIO()
+    is_file = bool(job.static_analysis and job.static_analysis.artifact != "android_apk")
+    subject = job.app.name if is_file else job.app.package_name
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
-                            title=f"APK security report - {job.app.package_name}", author="CUDA CARTEL APK Security Analyzer")
+                            title=_safe(f"Security report - {subject}"), author="CUDA CARTEL File Security Analyzer")
     a, r, rep = job.app, job.risk_assessment, job.report
     st, dyn, gp = job.static_analysis, job.dynamic_analysis, job.google_play
     nt = rep.non_technical if rep else None
     story = []
 
     # ---- header
-    story += [P("CUDA CARTEL - AI-Assisted APK Security Analyzer", SMALL), P(job.mode_label, H1),
-              P(f"{a.name or '(no label)'}  ·  {a.package_name}  ·  v{a.version_name or '?'}", BODY),
+    story += [P("CUDA CARTEL - AI-Assisted File Security Analyzer", SMALL), P(job.mode_label, H1),
+              P(f"{a.name}  ·  {a.file_type}  ·  {a.size_bytes:,} bytes" if is_file else f"{a.name or '(no label)'}  ·  {a.package_name}  ·  v{a.version_name or '?'}", BODY),
               P(f"Analysis {job.analysis_id}  ·  {job.completed_at or job.created_at}  ·  "
                 f"{'AI-assisted explanation (' + (rep.llm_model or '') + ')' if rep and rep.generated_by == 'llm' else 'Rule-based explanation'}", SMALL)]
     if job.input_note:
@@ -154,7 +159,8 @@ def build_pdf(job: AnalysisResult) -> bytes:
         story.append(P(r.scoring_note, SMALL))
 
         # ---- charts
-        cats = sorted(CATEGORY_CAPS.items(), key=lambda kv: -r.category_points.get(kv[0], 0))
+        wanted = FILE_CATS if is_file else APK_CATS
+        cats = sorted(((k, CATEGORY_CAPS[k]) for k in wanted), key=lambda kv: -r.category_points.get(kv[0], 0))
         rows = [(CAT_LABEL.get(k, k), float(r.category_points.get(k, 0)), float(cap)) for k, cap in cats]
         story += [KeepTogether([Paragraph("Where the score comes from (points by category, against each category's cap)", H2), _hbars(rows)])]
         if r.contributions:
@@ -177,14 +183,39 @@ def build_pdf(job: AnalysisResult) -> bytes:
         story += [P("• " + x) for x in nt.recommendations]
 
     # ---- identity
-    story.append(Paragraph("App identity", H2))
-    idrows = [["App name", a.name], ["Package", a.package_name], ["Version", f"{a.version_name} ({a.version_code})"],
+    if is_file:
+        d = st.file_details or {}
+        story.append(Paragraph("File identity", H2))
+        idrows = [["File name", a.name], ["Format", a.file_type], ["Size", f"{a.size_bytes:,} bytes"], ["SHA-256", a.sha256], ["SHA-1", a.sha1],
+                  ["MD5", a.md5], ["Static engine", st.engine]]
+        story.append(_table([[P(k, CELL), P(v, CELL)] for k, v in idrows], [W * 0.25, W * 0.75], header=False))
+        if d.get("summary"):
+            story.append(Paragraph("File structure", H2))
+            story.append(_table([[P(k, CELL), P(v, CELL)] for k, v in d["summary"]], [W * 0.3, W * 0.7], header=False))
+        for t in d.get("tables", [])[:6]:
+            cols = t.get("columns", [])
+            if not cols:
+                continue
+            widths = [W / len(cols)] * len(cols)
+            if len(cols) >= 3:  # give the free-text last column more room
+                widths = [W * 0.22] + [W * 0.12] * (len(cols) - 2) + [W - W * 0.22 - W * 0.12 * (len(cols) - 2)]
+            rows = t.get("rows", [])[:40]
+            story.append(KeepTogether([Paragraph(t.get("title", ""), H2),
+                                       _table([[P(c, CELL) for c in cols]] + [[P(f"{x:,}" if isinstance(x, int) else x, CELL) for x in r_] for r_ in rows], widths)]))
+            if len(t.get("rows", [])) > 40:
+                story.append(P(f"… {len(t['rows']) - 40} more rows in the JSON export.", SMALL))
+        if d.get("strings_sample"):
+            story.append(Paragraph("Notable strings (shown as data, never executed)", H2))
+            story += [P(x[:150], SMALL) for x in d["strings_sample"][:30]]
+    else:
+      story.append(Paragraph("App identity", H2))
+      idrows = [["App name", a.name], ["Package", a.package_name], ["Version", f"{a.version_name} ({a.version_code})"],
               ["SDK (min / target)", f"{a.min_sdk} / {a.target_sdk}"], ["File", f"{a.file_name}  ({a.size_bytes:,} bytes)"],
               ["SHA-256", a.sha256], ["Static engine", st.engine if st else "-"]]
-    if st:
-        c = st.certificate
-        idrows += [["Signer", c.subject or "unsigned"], ["Cert SHA-256", c.sha256_fingerprint], ["Signature schemes", ", ".join(c.schemes)]]
-    story.append(_table([[P(k, CELL), P(v, CELL)] for k, v in idrows], [W * 0.25, W * 0.75], header=False))
+      if st:
+          c = st.certificate
+          idrows += [["Signer", c.subject or "unsigned"], ["Cert SHA-256", c.sha256_fingerprint], ["Signature schemes", ", ".join(c.schemes)]]
+      story.append(_table([[P(k, CELL), P(v, CELL)] for k, v in idrows], [W * 0.25, W * 0.75], header=False))
 
     # ---- google
     if job.google_verification_enabled:
@@ -245,7 +276,7 @@ def build_pdf(job: AnalysisResult) -> bytes:
         canvas.saveState()
         canvas.setFont("Helvetica", 7)
         canvas.setFillColor(INK2)
-        canvas.drawString(18 * mm, 9 * mm, _safe(f"{a.package_name}  ·  SHA-256 {a.sha256[:16]}…  ·  static analysis indicates capability, not proven behaviour"))
+        canvas.drawString(18 * mm, 9 * mm, _safe(f"{(subject or '')[:50]}  ·  SHA-256 {a.sha256[:16]}…  ·  static analysis indicates capability, not proven behaviour"))
         canvas.drawRightString(A4[0] - 18 * mm, 9 * mm, f"Page {_doc.page}")
         canvas.restoreState()
 

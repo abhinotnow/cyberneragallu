@@ -532,6 +532,7 @@ def analyse(apk: APK) -> StaticAnalysis:
 _PREFIX = {
     "permission": "PERM", "permission_combination": "COMBO", "component": "COMP", "configuration": "CFG",
     "certificate": "CERT", "code": "CODE", "network": "NET", "scanner": "SCAN", "dynamic": "DYN", "identity": "ID",
+    "behaviour": "BEH",
 }
 _SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 

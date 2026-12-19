@@ -1,10 +1,58 @@
 import { useEffect } from 'react'
-import { Activity, BadgeCheck, Binary, Boxes, Calculator, FileKey2, KeyRound, Network, Settings2, Terminal } from 'lucide-react'
+import { Activity, BadgeCheck, Binary, Boxes, Calculator, FileKey2, FileSearch, KeyRound, Network, Quote, Settings2, Table2, Terminal } from 'lucide-react'
 import { EvidenceChip, Section, SeverityPill } from './ui'
 
 const TYPE_LABEL = {
   permission: 'Permissions', permission_combination: 'Permission combinations', component: 'Components', configuration: 'Configuration',
   certificate: 'Certificate', code: 'Code indicators', network: 'Network indicators', scanner: 'MobSF scanner', dynamic: 'Dynamic (sandbox)', identity: 'Identity (Google Play)',
+  behaviour: 'Behaviour indicators',
+}
+const TYPE_LABEL_FILE = { code: 'Packing / obfuscation', configuration: 'Structure & disguise' }
+
+function DataTable({ table }) {
+  return (
+    <div>
+      <p className="label mb-1.5 flex items-center gap-1.5"><Table2 className="h-3.5 w-3.5" />{table.title}</p>
+      <div className="max-h-72 overflow-auto rounded-lg border border-slate-800">
+        <table className="w-full text-left text-[11px]">
+          <thead className="sticky top-0 bg-slate-900 text-slate-500"><tr>{table.columns.map((c) => <th key={c} className="px-2 py-1.5 font-medium">{c}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-800/70">
+            {table.rows.map((r, i) => (
+              <tr key={i} className="align-top text-slate-300">
+                {r.map((c, j) => <td key={j} className={`break-anywhere px-2 py-1 ${typeof c === 'number' ? 'text-right font-mono' : j === 0 ? 'font-mono' : ''}`}>{typeof c === 'number' ? c.toLocaleString() : String(c)}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function FileDetails({ job }) {
+  const d = job.static_analysis.file_details || {}
+  return (
+    <>
+      <Section title={`File details: ${d.format || job.app.file_type}`} icon={FileSearch}>
+        <div className="grid gap-x-6 md:grid-cols-2">
+          <div>
+            <KV k="File name" v={job.app.name} />
+            <KV k="SHA-256" v={job.app.sha256} />
+            <KV k="SHA-1" v={job.app.sha1} />
+            <KV k="MD5" v={job.app.md5} />
+          </div>
+          <div>{(d.summary || []).map(([k, v]) => <KV key={k + v} k={k} v={v} />)}</div>
+        </div>
+        {(d.tables || []).length > 0 && <div className="mt-4 grid gap-4 lg:grid-cols-2">{d.tables.map((t) => <DataTable key={t.title} table={t} />)}</div>}
+      </Section>
+      {(d.strings_sample || []).length > 0 && (
+        <Section title={`Notable strings (${d.strings_sample.length} of ${(d.strings_total || 0).toLocaleString()} extracted)`} icon={Quote}>
+          <p className="mb-2 text-xs text-slate-500">Text found inside the file that matches security-relevant patterns. It is shown as data and was never executed.</p>
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-black/40 p-2 font-mono text-[11px] text-slate-300">{d.strings_sample.join('\n')}</pre>
+        </Section>
+      )}
+    </>
+  )
 }
 
 function KV({ k, v }) {
@@ -27,6 +75,7 @@ export default function TechnicalView({ job, highlight }) {
   const findings = [...(st?.findings || []), ...(dyn?.findings || []), ...(job.google_verification_enabled ? job.google_play.findings || [] : [])]
   const byType = findings.reduce((acc, f) => ((acc[f.type] ||= []).push(f), acc), {})
   const exported = (st?.components || []).filter((c) => c.exported)
+  const isFile = (st?.artifact || 'android_apk') !== 'android_apk'
 
   return (
     <div className="space-y-4">
@@ -75,7 +124,7 @@ export default function TechnicalView({ job, highlight }) {
         <div className="space-y-4">
           {Object.entries(byType).map(([type, list]) => (
             <div key={type}>
-              <p className="label mb-1.5">{TYPE_LABEL[type] || type}</p>
+              <p className="label mb-1.5">{(isFile && TYPE_LABEL_FILE[type]) || TYPE_LABEL[type] || type}</p>
               <div className="space-y-1.5">
                 {list.map((f) => (
                   <div key={f.evidence_id} id={`ev-${f.evidence_id}`}
@@ -98,7 +147,7 @@ export default function TechnicalView({ job, highlight }) {
         </div>
       </Section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      {isFile ? <FileDetails job={job} /> : <div className="grid gap-4 lg:grid-cols-2">
         <Section title={`Permissions (${st.permissions.length})`} icon={KeyRound}>
           <div className="max-h-80 space-y-1 overflow-y-auto pr-1">
             {st.permissions.map((p) => (
@@ -147,7 +196,7 @@ export default function TechnicalView({ job, highlight }) {
           <KV k="DEX files" v={st.dex_files.join(', ')} />
           <KV k="Native libraries" v={st.native_libraries.join(', ') || 'none'} />
         </Section>
-      </div>
+      </div>}
 
       <Section title={`Network indicators (${st.urls.length} URLs, ${st.ip_addresses.length} IPs)`} icon={Network}>
         <p className="label mb-1">Domains</p>

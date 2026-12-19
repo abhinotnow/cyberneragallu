@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
+import re
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -53,53 +54,61 @@ def _start(target, *args) -> None:
 
 @app.post("/api/analyze", response_model=AnalyzeAccepted, status_code=202)
 async def analyze(file: UploadFile = File(...), google_verification: bool = Form(True), archive_password: str = Form("")):
-    name = Path(file.filename or "upload.apk").name
-    if not name.lower().endswith(ingest.ACCEPTED_EXT + (".aab",)):
-        raise HTTPException(400, "Unsupported file type. Upload an .apk, an .xapk/.apks/.apkm bundle, or a .zip containing APKs.")
-    if (file.content_type or "") not in APK_MIME:
-        raise HTTPException(400, f"Unexpected content type '{file.content_type}'. Upload an Android package or a ZIP.")
+    # Any file type is accepted: APKs go to the Android engine, everything else to the generic file engine.
+    name = Path(file.filename or "upload.bin").name[:255] or "upload.bin"
 
-    job_dir = settings.data_dir / "jobs" / uuid.uuid4().hex
-    job_dir.mkdir(parents=True)
-    raw_path = job_dir / "upload.bin"  # never the user-supplied name on disk
-    size = 0
+    # The upload is held in memory and archives are opened in memory, so a malware sample never touches the disk
+    # (host antivirus would otherwise quarantine it mid-analysis). Only Android APKs are written, because the
+    # APK engines (Androguard / MobSF) read a file path.
+    buf = bytearray()
+    while chunk := await file.read(1024 * 1024):
+        buf += chunk
+        if len(buf) > settings.max_upload_bytes:
+            raise HTTPException(413, f"File exceeds the {settings.max_upload_mb} MB upload limit.")
+    if not buf:
+        raise HTTPException(400, "The uploaded file is empty.")
     try:
-        with open(raw_path, "wb") as out:
-            while chunk := await file.read(1024 * 1024):
-                size += len(chunk)
-                if size > settings.max_upload_bytes:
-                    raise HTTPException(413, f"File exceeds the {settings.max_upload_mb} MB upload limit.")
-                out.write(chunk)
-        if size == 0:
-            raise HTTPException(400, "The uploaded file is empty.")
-        try:
-            got = ingest.normalise(raw_path, name, archive_password[:200])
-        except ingest.InputError as exc:
-            raise ApkValidationError(str(exc)) from exc
-        apk_path = got.apk_path
-        quick_validate(apk_path)
-        sha256, sha1, md5 = hashlib.sha256(), hashlib.sha1(), hashlib.md5()
-        with open(apk_path, "rb") as fh:  # hashes are of the APK actually analysed
-            while chunk := fh.read(1024 * 1024):
-                sha256.update(chunk)
-                sha1.update(chunk)
-                md5.update(chunk)
-        size = apk_path.stat().st_size
-    except ApkValidationError as exc:
-        _cleanup(job_dir)
+        got = ingest.normalise(bytes(buf), name, archive_password[:200])
+    except ingest.InputError as exc:
         raise HTTPException(400, f"Invalid input: {exc}")
-    except HTTPException:
-        _cleanup(job_dir)
-        raise
+    del buf
+    data = got.data
+    hashes = {"sha256": hashlib.sha256(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest(),
+              "md5": hashlib.md5(data).hexdigest(), "size": len(data)}
+    payload: Path | bytes = data
+    if got.is_apk:
+        job_dir = settings.data_dir / "jobs" / uuid.uuid4().hex
+        job_dir.mkdir(parents=True)
+        apk_path = job_dir / "app.apk"  # never the user-supplied name on disk
+        try:
+            apk_path.write_bytes(data)
+            quick_validate(apk_path)
+        except ApkValidationError as exc:
+            _cleanup(job_dir)
+            raise HTTPException(400, f"Invalid input: {exc}")
+        except OSError as exc:
+            _cleanup(job_dir)
+            if getattr(exc, "winerror", None) in (225, 226) or exc.errno == 22:
+                raise HTTPException(422, "The computer's antivirus blocked this APK as malware while it was being saved for analysis. "
+                                         "Upload it inside a password-protected ZIP (password 'infected'): archives are analysed in memory.")
+            raise
+        payload = apk_path
     name = got.analysed_name
 
-    hashes = {"sha256": sha256.hexdigest(), "sha1": sha1.hexdigest(), "md5": md5.hexdigest(), "size": size}
     cache_hit = cache.load_static(hashes["sha256"]) is not None
-    job = pipeline.new_job(google_verification, "upload", hashes["sha256"])
+    job = pipeline.new_job(google_verification and got.is_apk, "upload", hashes["sha256"], is_apk=got.is_apk)
     job.input_kind, job.input_note = got.input_kind, got.note
-    _start(pipeline.run_upload_job, job.analysis_id, apk_path, name, hashes)
-    return AnalyzeAccepted(analysis_id=job.analysis_id, sha256=hashes["sha256"], google_verification_enabled=google_verification,
+    _start(pipeline.run_upload_job, job.analysis_id, payload, name, hashes, got.is_apk, got.note)
+    return AnalyzeAccepted(analysis_id=job.analysis_id, sha256=hashes["sha256"], google_verification_enabled=job.google_verification_enabled,
                            mode_label=job.mode_label, status=job.status, static_cache_hit=cache_hit)
+
+
+def _report_stem(job) -> tuple[str, str]:
+    """Safe file-name parts for downloads: package name for apps, sanitised file name for other files."""
+    if job.app and job.app.package_name:
+        return re.sub(r"[^A-Za-z0-9._-]", "_", job.app.package_name)[:80], ("google-on" if job.google_verification_enabled else "google-off")
+    name = Path(job.app.name if job.app else "file").stem
+    return (re.sub(r"[^A-Za-z0-9._-]", "_", name)[:40] or "file"), "file"
 
 
 class ReanalyzeRequest(BaseModel):
@@ -143,8 +152,7 @@ def report(analysis_id: str, download: bool = False):
         raise HTTPException(409, f"Analysis is still {job.status}.")
     headers = {}
     if download:
-        pkg = (job.app.package_name or "apk").replace("/", "_")
-        mode = "google-on" if job.google_verification_enabled else "google-off"
+        pkg, mode = _report_stem(job)
         headers["Content-Disposition"] = f'attachment; filename="cuda-cartel-report-{pkg}-{mode}-{analysis_id[:8]}.json"'
     return JSONResponse(content=job.model_dump(mode="json"), headers=headers)
 
@@ -159,8 +167,7 @@ def report_pdf(analysis_id: str):
         raise HTTPException(404, "Analysis not found.")
     if job.status not in ("completed", "failed"):
         raise HTTPException(409, f"Analysis is still {job.status}.")
-    pkg = (job.app.package_name or "apk").replace("/", "_").replace('"', "")
-    mode = "google-on" if job.google_verification_enabled else "google-off"
+    pkg, mode = _report_stem(job)
     return Response(build_pdf(job), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="cuda-cartel-report-{pkg}-{mode}-{analysis_id[:8]}.pdf"'})
 

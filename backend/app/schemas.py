@@ -22,6 +22,7 @@ FindingType = Literal[
     "scanner",
     "dynamic",
     "identity",
+    "behaviour",
 ]
 StageStatus = Literal["pending", "running", "completed", "skipped", "failed"]
 RiskCategory = Literal["Low Risk Observed", "Suspicious", "High Risk", "Inconclusive"]
@@ -38,6 +39,7 @@ DynamicStatus = Literal["completed", "not_performed", "no_existing_report", "una
 
 MODE_LABEL_OFF = "APK Security Analysis"
 MODE_LABEL_ON = "APK Security Analysis + Google Play Cross-Verification"
+MODE_LABEL_FILE = "File Security Analysis"
 
 
 def utcnow() -> str:
@@ -53,6 +55,7 @@ class Finding(BaseModel):
     source: str  # androguard | mobsf | triage | google_play | rules
     technical_evidence: list[str] = Field(default_factory=list)
     capability: Optional[str] = None  # used by the risk engine to avoid double counting
+    weight: Optional[float] = None    # explicit rule weight (generic-file rules); None = engine default
 
 
 class AppInfo(BaseModel):
@@ -70,6 +73,8 @@ class AppInfo(BaseModel):
     main_activity: Optional[str] = None
     icon_available: bool = False
     icon_url: Optional[str] = None
+    artifact: str = "android_apk"   # android_apk | elf | pe | macho | dex | script | pdf | office | java_archive | archive | text | binary
+    file_type: str = ""             # human-readable format label
 
 
 class PermissionEntry(BaseModel):
@@ -124,6 +129,9 @@ class StaticAnalysis(BaseModel):
     dex_files: list[str] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
     error: Optional[str] = None
+    artifact: str = "android_apk"
+    # Generic-file details: {"format", "summary": [[k, v]], "tables": [{"title", "columns", "rows"}], "strings_sample": [...]}
+    file_details: dict = Field(default_factory=dict)
 
 
 class DynamicAnalysis(BaseModel):
@@ -135,6 +143,8 @@ class DynamicAnalysis(BaseModel):
     family: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
+    av_malicious: Optional[int] = None   # antivirus engines flagging this exact hash (VirusTotal)
+    av_total: Optional[int] = None
 
 
 class PlayListing(BaseModel):

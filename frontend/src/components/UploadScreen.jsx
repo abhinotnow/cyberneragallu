@@ -20,10 +20,8 @@ export default function UploadScreen({ onSubmit, busy, error }) {
 
   const pick = (f) => {
     if (!f) return
-    if (!isAccepted(f.name)) {
-      setLocalError(f.name.toLowerCase().endsWith('.aab')
-        ? 'Android App Bundles (.aab) must be converted with bundletool first. Upload an .apk, .xapk, .apks, .apkm or .zip.'
-        : 'Please choose an .apk, an .xapk/.apks/.apkm bundle, a .zip containing APKs, or a folder.')
+    if (f.size === 0) {
+      setLocalError(`"${f.name}" is empty, so there is nothing to analyse.`)
       setFile(null)
       return
     }
@@ -33,17 +31,18 @@ export default function UploadScreen({ onSubmit, busy, error }) {
   }
 
   const pickMany = (files) => {
-    const ok = files.filter((f) => isAccepted(f.name))
+    const ok = files.filter((f) => f.size > 0 && !isJunk(f.name))
     if (ok.length === 0) {
       setFile(null)
       setChoices([])
-      setLocalError(files.length ? 'No .apk, .xapk, .apks, .apkm or .zip files were found in that selection.' : '')
+      setLocalError(files.length ? 'No non-empty files were found in that selection.' : '')
       return
     }
     if (ok.length === 1) return pick(ok[0])
     setLocalError('')
     setFile(null)
-    setChoices(ok.sort((a, b) => b.size - a.size))
+    // riskiest-looking file types first (apps, executables, scripts, macro documents), then by size
+    setChoices(ok.sort((a, b) => rank(b.name) - rank(a.name) || b.size - a.size))
   }
 
   const onDrop = async (e) => {
@@ -64,9 +63,9 @@ export default function UploadScreen({ onSubmit, busy, error }) {
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-400/5 px-3 py-1 text-[11px] font-bold tracking-[0.25em] text-cyan-300">
           <ShieldCheck className="h-3.5 w-3.5" /> CUDA CARTEL
         </div>
-        <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">AI-Assisted APK Security Analyzer</h1>
+        <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">AI-Assisted File Security Analyzer</h1>
         <p className="mx-auto mt-3 max-w-lg text-sm text-slate-400">
-          Upload an Android app file to check its permissions, code indicators and certificate, and get a plain-language security report backed by evidence.
+          Upload an Android app or any suspicious file (Windows or Linux programs, scripts, PDFs, Office documents, archives) and get a plain-language security report backed by evidence.
         </p>
       </header>
 
@@ -81,9 +80,9 @@ export default function UploadScreen({ onSubmit, busy, error }) {
         className={`card flex cursor-pointer flex-col items-center justify-center border-2 border-dashed px-6 py-12 text-center transition-colors ${drag ? 'border-cyan-400 bg-cyan-400/5' : 'border-slate-700 hover:border-slate-500'}`}
       >
         <UploadCloud className="mb-3 h-10 w-10 text-cyan-300" />
-        <p className="text-sm font-medium text-slate-200">Drag and drop an APK, a split-APK bundle, a ZIP or a folder here</p>
-        <p className="mt-1 text-xs text-slate-500">.apk · .xapk · .apks · .apkm · .zip · folders · click to browse · max {health?.limits?.max_upload_mb ?? 150} MB · files are analysed, never executed</p>
-        <input ref={input} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => { pickMany([...(e.target.files || [])]); e.target.value = '' }} />
+        <p className="text-sm font-medium text-slate-200">Drag and drop any file, a ZIP or a folder here</p>
+        <p className="mt-1 text-xs text-slate-500">APK / XAPK · EXE / DLL · ELF · scripts · PDF · Office · JAR · ZIP (password-protected too) · folders · max {health?.limits?.max_upload_mb ?? 150} MB · files are analysed, never executed</p>
+        <input ref={input} type="file" multiple className="hidden" onChange={(e) => { pickMany([...(e.target.files || [])]); e.target.value = '' }} />
         <input ref={folderInput} type="file" webkitdirectory="" directory="" multiple className="hidden" onChange={(e) => { pickMany([...(e.target.files || [])]); e.target.value = '' }} />
       </div>
       <div className="mt-2 flex justify-center">
@@ -94,7 +93,7 @@ export default function UploadScreen({ onSubmit, busy, error }) {
 
       {choices.length > 0 && (
         <div className="card mt-3 px-4 py-3">
-          <p className="mb-2 text-sm text-slate-200">{choices.length} analysable files found. Choose one to analyse:</p>
+          <p className="mb-2 text-sm text-slate-200">{choices.length} files found. Choose one to analyse (apps, executables and scripts are listed first):</p>
           <ul className="max-h-56 space-y-1 overflow-auto">
             {choices.map((f) => (
               <li key={(f.webkitRelativePath || f.name) + f.size}>
@@ -138,11 +137,11 @@ export default function UploadScreen({ onSubmit, busy, error }) {
               <Globe2 className="h-4 w-4 text-cyan-300" /> Google Play Cross-Verification
               <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${google ? 'bg-cyan-400/15 text-cyan-300' : 'bg-slate-700 text-slate-300'}`}>{google ? 'ON' : 'OFF'}</span>
             </label>
-            <p className="mt-1.5 text-sm text-slate-400">Compare this APK with available Google Play Store information to identify possible app-identity inconsistencies.</p>
+            <p className="mt-1.5 text-sm text-slate-400">For Android apps: compare the APK with available Google Play Store information to identify possible app-identity inconsistencies.</p>
             <p className="mt-2 text-xs text-slate-500">
               {google
-                ? 'Only the package name and app name are looked up on Google Play. The APK file itself is never uploaded.'
-                : 'No Google services will be contacted. You will get the standard APK Security Analysis report.'}
+                ? 'Only the package name and app name are looked up on Google Play. The file itself is never uploaded. Ignored for files that are not Android apps.'
+                : 'No Google services will be contacted. You will get the standard security analysis report.'}
             </p>
           </div>
           <Toggle id="google-toggle" checked={google} onChange={setGoogle} label="Google Play Cross-Verification" />
@@ -182,9 +181,15 @@ function Chip({ children, tone }) {
   return <span className={`rounded-full border bg-slate-900/60 px-2.5 py-1 ${t}`}>{children}</span>
 }
 
-const EXTS = ['.apk', '.xapk', '.apks', '.apkm', '.zip']
-const ACCEPT = EXTS.join(',') + ',application/vnd.android.package-archive,application/zip'
-const isAccepted = (name) => EXTS.some((x) => name.toLowerCase().endsWith(x))
+const RANK = [
+  [/\.(apk|xapk|apks|apkm|exe|dll|scr|elf|so|bin|sys|msi|jar|dex|macho|out)$/i, 5],
+  [/\.(ps1|psm1|sh|bash|bat|cmd|js|jse|vbs|vbe|hta|wsf|py|pl|php|lnk)$/i, 4],
+  [/\.(docm|xlsm|pptm|doc|xls|ppt|rtf|pdf|docx|xlsx|pptx|one)$/i, 3],
+  [/\.(zip|rar|7z|gz|tar|iso|img)$/i, 2],
+  [/^[^.]+$/, 4],  // no extension: often a Linux/IoT binary
+]
+const rank = (name) => (RANK.find(([re]) => re.test(name)) || [null, 1])[1]
+const isJunk = (name) => /(^|\/)(\.ds_store|thumbs\.db|desktop\.ini)$/i.test(name) || /(^|\/)__macosx\//i.test(name)
 
 // Recursively read a dropped folder (File and Directory Entries API).
 function walkEntry(entry, path = '') {

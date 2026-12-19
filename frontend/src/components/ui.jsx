@@ -1,4 +1,4 @@
-import { CheckCircle2, Circle, Loader2, MinusCircle, XCircle } from 'lucide-react'
+import { CheckCircle2, Circle, File as FileIcon, Loader2, MinusCircle, XCircle } from 'lucide-react'
 
 export const RISK_STYLES = {
   'High Risk': { text: 'text-red-400', bg: 'bg-red-500/10', border: 'border-red-500/40', bar: 'bg-red-500', dot: 'bg-red-500' },
@@ -75,11 +75,11 @@ export function Toggle({ checked, onChange, label, id }) {
   )
 }
 
-export function AppIcon({ src, alt, size = 56 }) {
+export function AppIcon({ src, alt, size = 56, label }) {
   if (!src) {
     return (
-      <div style={{ width: size, height: size }} className="flex items-center justify-center rounded-xl bg-slate-800 text-[10px] text-slate-500 ring-1 ring-slate-700">
-        no icon
+      <div style={{ width: size, height: size }} className="flex shrink-0 flex-col items-center justify-center rounded-xl bg-slate-800 text-[10px] text-slate-500 ring-1 ring-slate-700">
+        {label ? <><FileIcon className="h-6 w-6 text-slate-400" /><span className="mt-1 font-mono uppercase text-slate-400">{label}</span></> : 'no icon'}
       </div>
     )
   }

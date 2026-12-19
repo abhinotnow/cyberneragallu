@@ -24,9 +24,15 @@ CATEGORY_CAPS = {
     "scanner": 12,
     "dynamic": 35,
     "identity": 15,
+    "behaviour": 45,   # generic-file behaviour rules (executables, scripts, documents)
+    "behaviour_combinations": 25,
 }
+_CATEGORY_BY_TYPE = {"behaviour": "behaviour", "code": "code_indicators", "configuration": "configuration", "certificate": "configuration",
+                     "network": "network", "scanner": "scanner", "dynamic": "dynamic", "identity": "identity"}
 THRESHOLD_HIGH = 60
 THRESHOLD_SUSPICIOUS = 30
+AV_HIGH_ENGINES = 10        # VirusTotal engines flagging the exact hash that escalate to High Risk
+AV_SUSPICIOUS_ENGINES = 3   # ... that raise the result to at least Suspicious
 CAPABILITY_CAP = 12
 
 _COMBO_W = {cid: w for cid, _g, _s, w, _t, _d in PERMISSION_COMBINATIONS}
@@ -53,6 +59,10 @@ EXPECTED_BY_GENRE = {
 
 def _weight(f: Finding) -> tuple[str, float]:
     """Return (category, raw points) for a finding."""
+    if f.weight is not None and f.type in _CATEGORY_BY_TYPE:
+        if (f.capability or "").startswith("combo:"):
+            return "behaviour_combinations", float(f.weight)
+        return _CATEGORY_BY_TYPE[f.type], float(f.weight)
     if f.type == "permission":
         perm = (f.technical_evidence[0] if f.technical_evidence else "").split(" ")[0]
         return "permissions", float(SENSITIVE_PERMISSIONS.get(perm, ("", "", 0, ""))[2])
@@ -147,21 +157,32 @@ def evaluate(static: Optional[StaticAnalysis], dynamic: Optional[DynamicAnalysis
     ra.contributions = sorted([c for c in contributions if c.points > 0], key=lambda c: -c.points)
     ra.evidence_ids = [c.evidence_id for c in ra.contributions]
 
-    strong = any(f.severity in ("high", "critical") and f.type in ("permission_combination", "code", "network", "dynamic", "identity", "scanner")
+    strong = any(f.severity in ("high", "critical") and f.type in ("permission_combination", "code", "network", "dynamic", "identity", "scanner", "behaviour")
                  for f in findings)
     packer = any(f.capability == "packer" for f in static.findings)
     dyn_score = dynamic.score if dynamic and dynamic.status == "completed" else None
 
+    av_bad = dynamic.av_malicious if dynamic and dynamic.status == "completed" and dynamic.av_malicious is not None else 0
+    av_total = (dynamic.av_total or 0) if dynamic else 0
     if dyn_score is not None and dyn_score >= 8:
         ra.category = "High Risk"
         ra.rationale.append(f"An existing sandbox report scored this sample {dyn_score}/10, which escalates the result to High Risk.")
+    elif av_bad >= AV_HIGH_ENGINES or (av_bad >= 5 and av_total and av_bad / av_total >= 0.15):
+        ra.category = "High Risk"
+        ra.rationale.append(f"{av_bad}/{av_total} antivirus engines independently flag this exact file (SHA-256 match), which escalates the result to High Risk.")
     elif score >= THRESHOLD_HIGH and strong:
         ra.category = "High Risk"
-    elif score >= THRESHOLD_SUSPICIOUS:
+    elif score >= THRESHOLD_SUSPICIOUS or av_bad >= AV_SUSPICIOUS_ENGINES:
         ra.category = "Suspicious"
+        if av_bad >= AV_SUSPICIOUS_ENGINES and score < THRESHOLD_SUSPICIOUS:
+            ra.rationale.append(f"{av_bad} antivirus engines flag this exact file, so the result is raised to at least Suspicious.")
         if score >= THRESHOLD_HIGH:
             ra.rationale.append("Score is above the High Risk threshold, but no single strong indicator was found, so the result is held at Suspicious.")
-    elif packer or not static.dex_files:
+    elif static.artifact != "android_apk" and (packer or static.artifact in ("binary", "archive")
+                                                  or any(r[0] == "Parse error" for r in static.file_details.get("summary", []))):
+        ra.category = "Inconclusive"
+        ra.rationale.append("The file is packed, could not be fully parsed, or is an opaque format, so a low score cannot be trusted without dynamic analysis.")
+    elif static.artifact == "android_apk" and (packer or not static.dex_files):
         ra.category = "Inconclusive"
         ra.rationale.append("The app's code is packed/hidden (or no DEX code was found), so a low score cannot be trusted without deeper or dynamic analysis.")
     else:

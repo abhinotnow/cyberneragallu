@@ -40,6 +40,60 @@ HEADLINES = {
 }
 
 
+FILE_HEADLINES = {
+    "High Risk": "High risk observed: this file shows several strong warning signs.",
+    "Suspicious": "Suspicious: this file contains capabilities that deserve caution.",
+    "Low Risk Observed": "Low risk observed: no strong warning signs were found in the checks performed.",
+    "Inconclusive": "Inconclusive: the available checks could not reach a reliable conclusion.",
+}
+
+
+def _is_file(result: AnalysisResult) -> bool:
+    return bool(result.static_analysis and result.static_analysis.artifact != "android_apk")
+
+
+def _file_limitations(result: AnalysisResult) -> list[str]:
+    out = [
+        "Static analysis shows what a file is capable of, not what it actually does when it runs.",
+        "Indicators are matched on readable strings, imports and structure; packed, encrypted or heavily obfuscated files can hide their real behaviour.",
+        "Strings and library functions can come from bundled third-party code rather than from malicious intent.",
+        "A low-risk result is not a guarantee of safety, and a warning is not proof of malicious intent.",
+        "MobSF only analyses mobile apps; this file was analysed with the built-in format parsers (pefile, pyelftools, oletools, PDF/script scanners).",
+    ]
+    dyn = result.dynamic_analysis
+    if not dyn or dyn.status != "completed":
+        out.append("No runtime (dynamic) behaviour was observed for this file.")
+    out.append("Google Play verification does not apply to files that are not Android apps.")
+    return out
+
+
+def _file_recommendations(result: AnalysisResult) -> list[str]:
+    ra = result.risk_assessment
+    cat = ra.category if ra else "Inconclusive"
+    st = result.static_analysis
+    caps = {(f.capability or "") for f in (st.findings if st else [])}
+    rec: list[str] = []
+    if cat == "High Risk":
+        rec.append("Do not open or run this file. Delete it, or keep it only in an isolated analysis environment.")
+        rec.append("If it was already run: disconnect the device from the network, run a full scan with up-to-date antivirus, and change passwords from a clean device.")
+    elif cat == "Suspicious":
+        rec.append("Do not run or open this file unless you fully trust its source; scan it with up-to-date antivirus first.")
+    elif cat == "Inconclusive":
+        rec.append("Treat this file with caution: the checks could not reach a reliable conclusion (it may be packed or encrypted).")
+    else:
+        rec.append("No strong warning signs were found, but this is not a guarantee. Keep antivirus protection enabled.")
+    if any(c.startswith("office:") for c in caps):
+        rec.append("Never click 'Enable Content' or 'Enable Macros' in documents from unknown senders.")
+    if any(c.startswith("pdf:") for c in caps):
+        rec.append("Open PDFs from unknown sources in a viewer with JavaScript disabled, or in a browser's built-in viewer.")
+    if "disguise:name" in caps:
+        rec.append("The file name hides its real type; show file extensions in your file manager to spot such tricks.")
+    if any(c.startswith("rule:persist") for c in caps):
+        rec.append("If it was run, check startup entries (scheduled tasks, Run keys, cron jobs, services) for anything you do not recognise.")
+    rec.append("Only open files from sources you trust.")
+    return rec[:7]
+
+
 def _capabilities(result: AnalysisResult) -> list[str]:
     caps = []
     for p in result.static_analysis.permissions if result.static_analysis else []:
@@ -49,6 +103,8 @@ def _capabilities(result: AnalysisResult) -> list[str]:
 
 
 def limitations(result: AnalysisResult) -> list[str]:
+    if _is_file(result):
+        return _file_limitations(result)
     out = [
         "Static analysis shows what an app is capable of, not what it actually does when it runs.",
         "Code references can come from bundled third-party libraries rather than the developer's own code.",
@@ -80,6 +136,9 @@ def not_performed(result: AnalysisResult) -> list[str]:
     dyn = result.dynamic_analysis
     if not dyn or dyn.status != "completed":
         out.append(dyn.message if dyn else "Dynamic analysis was not performed for this scan.")
+    if _is_file(result):
+        out.append("Google Play cross-verification: not applicable (the file is not an Android app).")
+        return out
     if not result.google_verification_enabled:
         out.append("Google Play cross-verification was turned off for this analysis.")
     elif result.google_play.status == "verification_unavailable":
@@ -90,6 +149,8 @@ def not_performed(result: AnalysisResult) -> list[str]:
 
 
 def recommendations(result: AnalysisResult) -> list[str]:
+    if _is_file(result):
+        return _file_recommendations(result)
     ra = result.risk_assessment
     cat = ra.category if ra else "Inconclusive"
     caps = set(_capabilities(result))
@@ -133,13 +194,22 @@ def build_deterministic(result: AnalysisResult) -> Report:
     if result.google_verification_enabled:
         findings.update({f.evidence_id: f for f in result.google_play.findings})
 
-    caps = _capabilities(result)
-    name = app.name or app.package_name or "This app"
-    does = (f"Based on its permissions, {name} can " + ", ".join(CAPABILITY_PHRASES[c] for c in caps[:6]) + "."
-            if caps else f"{name} requests no sensitive permissions.")
     gp = result.google_play
-    if result.google_verification_enabled and gp.candidate and gp.status == "exact_package_listing_found":
-        does += f' Its Google Play listing describes it as a {gp.candidate.genre or "listed"} app by {gp.candidate.developer or "an unknown developer"}.'
+    if _is_file(result):
+        name = app.name or "This file"
+        beh = sorted([f for f in findings.values() if f.type == "behaviour" and not (f.capability or "").startswith("combo:")],
+                     key=lambda f: -(f.weight or 0))
+        label = app.file_type or "file"
+        does = (f"Format: {label}. "
+                + ("Its contents indicate it can: " + "; ".join(f.title.lower() for f in beh[:6]) + "." if beh
+                   else "No specific behaviour indicators were found in its contents."))
+    else:
+        caps = _capabilities(result)
+        name = app.name or app.package_name or "This app"
+        does = (f"Based on its permissions, {name} can " + ", ".join(CAPABILITY_PHRASES[c] for c in caps[:6]) + "."
+                if caps else f"{name} requests no sensitive permissions.")
+        if result.google_verification_enabled and gp.candidate and gp.status == "exact_package_listing_found":
+            does += f' Its Google Play listing describes it as a {gp.candidate.genre or "listed"} app by {gp.candidate.developer or "an unknown developer"}.'
 
     concerns = []
     for c in (ra.contributions if ra else [])[:5]:
@@ -148,9 +218,13 @@ def build_deterministic(result: AnalysisResult) -> Report:
             concerns.append(EvidenceStatement(text=f"{f.title}: {f.description}", evidence_ids=[f.evidence_id]))
 
     n_findings = len(findings)
-    summary = (f"{name} ({app.package_name}) was checked with the {st.engine if st else 'static'} engine"
-               f"{' and compared with Google Play' if result.google_verification_enabled else ''}. "
-               f"It scored {ra.score if ra else 0}/100 on our evidence-based rules ({cat}), from {n_findings} findings.")
+    if _is_file(result):
+        summary = (f"{name} ({app.file_type or 'file'}) was analysed with the {st.engine if st else 'static'} engine. "
+                   f"It scored {ra.score if ra else 0}/100 on our evidence-based rules ({cat}), from {n_findings} findings.")
+    else:
+        summary = (f"{name} ({app.package_name}) was checked with the {st.engine if st else 'static'} engine"
+                   f"{' and compared with Google Play' if result.google_verification_enabled else ''}. "
+                   f"It scored {ra.score if ra else 0}/100 on our evidence-based rules ({cat}), from {n_findings} findings.")
 
     tech_points = []
     for f in sorted(findings.values(), key=lambda f: ["critical", "high", "medium", "low", "info"].index(f.severity)):
@@ -158,18 +232,23 @@ def build_deterministic(result: AnalysisResult) -> Report:
             ev = f"; {f.technical_evidence[0]}" if f.technical_evidence else ""
             tech_points.append(EvidenceStatement(text=f"[{f.severity.upper()}] {f.title}{ev}", evidence_ids=[f.evidence_id]))
     exported = sum(1 for c in (st.components if st else []) if c.exported)
-    tech_summary = (
-        f"Engine: {st.engine if st else 'n/a'}. {len(st.permissions) if st else 0} permissions "
-        f"({sum(1 for p in st.permissions if p.sensitive) if st else 0} sensitive), {exported} exported components, "
-        f"signature schemes: {', '.join(st.certificate.schemes) if st and st.certificate.schemes else 'none'}, "
-        f"{len(st.urls) if st else 0} URLs, {len(st.ip_addresses) if st else 0} hardcoded IPs. "
-        f"Risk score {ra.score if ra else 0}/100 ({cat})."
-    )
+    if _is_file(result):
+        rows = (st.file_details or {}).get("summary", [])
+        tech_summary = (f"Engine: {st.engine}. " + "; ".join(f"{k}: {v}" for k, v in rows[:8])
+                        + f". {len(st.urls)} URLs, {len(st.ip_addresses)} hardcoded IPs. Risk score {ra.score if ra else 0}/100 ({cat}).")
+    else:
+        tech_summary = (
+            f"Engine: {st.engine if st else 'n/a'}. {len(st.permissions) if st else 0} permissions "
+            f"({sum(1 for p in st.permissions if p.sensitive) if st else 0} sensitive), {exported} exported components, "
+            f"signature schemes: {', '.join(st.certificate.schemes) if st and st.certificate.schemes else 'none'}, "
+            f"{len(st.urls) if st else 0} URLs, {len(st.ip_addresses) if st else 0} hardcoded IPs. "
+            f"Risk score {ra.score if ra else 0}/100 ({cat})."
+        )
 
     return Report(
         generated_by="deterministic",
         non_technical=NonTechnicalReport(
-            headline=HEADLINES[cat],
+            headline=(FILE_HEADLINES if _is_file(result) else HEADLINES)[cat],
             summary=summary,
             what_the_app_appears_to_do=does,
             key_concerns=concerns,
