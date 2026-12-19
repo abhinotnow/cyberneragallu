@@ -20,14 +20,14 @@ flowchart TD
     S --> R["Transparent Risk Engine"]
     GP --> R
     DY --> R
-    R --> B["Instant Rule-Based Report"]
+    R --> B["Rule-Based Report"]
     R --> L["Async LLM + Evidence Validation"]
     B --> UI["React UI (Simple + Technical) & PDF/JSON"]
     L --> UI
 ```
 
 ### Key Capabilities
-- **Instant + Non-Blocking AI:** A deterministic rule-based report appears ~1 second after upload; when an LLM (Gemini or Claude) is configured, it enriches the explanation asynchronously with **strict JSON-schema output**, **evidence-ID validation** (hallucinated IDs are dropped), and **multimodal icon comparison** when Google Play verification is ON.
+- **Non-Blocking AI:** A deterministic rule-based report is generated first; when an LLM (Gemini or Claude) is configured, it enriches the explanation asynchronously with **strict JSON-schema output**, **evidence-ID validation** (hallucinated IDs are dropped), and **multimodal icon comparison** when Google Play verification is ON.
 - **Google Play Verification Toggle (ON vs. OFF):**
   - **OFF:** Zero network calls to Google; pure offline static + optional hash lookup.
   - **ON:** Checks exact package ID first, then searches by app name to catch **brand impersonation** (e.g., an APK named *"WhatsApp"* under a mismatched package name) and compares app icons side by side.
