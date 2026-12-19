@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 # Isolated data dir + no external services unless a test opts in.
-os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="cuda-cartel-test-")
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="cyberneragallu-test-")
 for var in ("LLM_API_KEY", "TRIAGE_API_KEY", "MOBSF_URL", "MOBSF_API_KEY", "GOOGLE_PLAY_FORCE_FAIL"):
     os.environ.pop(var, None)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

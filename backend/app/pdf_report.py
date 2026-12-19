@@ -134,14 +134,14 @@ def build_pdf(job: AnalysisResult) -> bytes:
     is_file = bool(job.static_analysis and job.static_analysis.artifact != "android_apk")
     subject = job.app.name if is_file else job.app.package_name
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
-                            title=_safe(f"Security report - {subject}"), author="CUDA CARTEL File Security Analyzer")
+                            title=_safe(f"Security report - {subject}"), author="Cyberneragallu File Security Analyzer")
     a, r, rep = job.app, job.risk_assessment, job.report
     st, dyn, gp = job.static_analysis, job.dynamic_analysis, job.google_play
     nt = rep.non_technical if rep else None
     story = []
 
     # ---- header
-    story += [P("CUDA CARTEL - AI-Assisted File Security Analyzer", SMALL), P(job.mode_label, H1),
+    story += [P("Cyberneragallu - AI-Assisted File Security Analyzer", SMALL), P(job.mode_label, H1),
               P(f"{a.name}  ·  {a.file_type}  ·  {a.size_bytes:,} bytes" if is_file else f"{a.name or '(no label)'}  ·  {a.package_name}  ·  v{a.version_name or '?'}", BODY),
               P(f"Analysis {job.analysis_id}  ·  {job.completed_at or job.created_at}  ·  "
                 f"{'AI-assisted explanation (' + (rep.llm_model or '') + ')' if rep and rep.generated_by == 'llm' else 'Rule-based explanation'}", SMALL)]

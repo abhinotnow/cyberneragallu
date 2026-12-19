@@ -15,11 +15,11 @@ function Shell({ screen, onNew, children }) {
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-30 h-[52px] border-b border-rule bg-paper">
         <div className="mx-auto flex h-full w-full max-w-[1240px] items-center justify-between gap-4 px-5 sm:px-8">
-          <button type="button" onClick={onNew} className="flex items-center gap-2.5" aria-label="CUDA CARTEL, start a new analysis">
+          <button type="button" onClick={onNew} className="flex items-center gap-2.5" aria-label="Cyberneragallu, start a new analysis">
             <span aria-hidden className="grid h-5 w-5 grid-cols-2 gap-[2px]">
               <span className="bg-ink" /><span className="bg-ink" /><span className="bg-ink" /><span className="bg-accent" />
             </span>
-            <span className="font-mono text-[12px] font-medium tracking-[0.12em] text-ink">CUDA CARTEL</span>
+            <span className="font-mono text-[12px] font-medium tracking-[0.12em] text-ink">CYBERNERAGALLU</span>
             <span className="hidden text-[13px] text-ink-3 md:inline">/ File security analysis</span>
           </button>
           <nav aria-label="Progress" className="hidden items-center gap-2 font-mono text-[11px] sm:flex">

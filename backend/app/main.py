@@ -31,7 +31,7 @@ from .static import mobsf_client
 from .static.androguard_engine import ApkValidationError, quick_validate
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-log = logging.getLogger("cuda-cartel")
+log = logging.getLogger("cyberneragallu")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -41,7 +41,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="CUDA CARTEL APK Security Analyzer", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Cyberneragallu APK Security Analyzer", version="1.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
 
 APK_MIME = {"application/vnd.android.package-archive", "application/octet-stream", "application/zip",
@@ -153,7 +153,7 @@ def report(analysis_id: str, download: bool = False):
     headers = {}
     if download:
         pkg, mode = _report_stem(job)
-        headers["Content-Disposition"] = f'attachment; filename="cuda-cartel-report-{pkg}-{mode}-{analysis_id[:8]}.json"'
+        headers["Content-Disposition"] = f'attachment; filename="cyberneragallu-report-{pkg}-{mode}-{analysis_id[:8]}.json"'
     return JSONResponse(content=job.model_dump(mode="json"), headers=headers)
 
 
@@ -169,7 +169,7 @@ def report_pdf(analysis_id: str):
         raise HTTPException(409, f"Analysis is still {job.status}.")
     pkg, mode = _report_stem(job)
     return Response(build_pdf(job), media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="cuda-cartel-report-{pkg}-{mode}-{analysis_id[:8]}.pdf"'})
+                    headers={"Content-Disposition": f'attachment; filename="cyberneragallu-report-{pkg}-{mode}-{analysis_id[:8]}.pdf"'})
 
 
 @app.get("/api/icon/{sha256}")
