@@ -1,29 +1,95 @@
 @import "tailwindcss";
 
+/* ───────────────────────── CUDA CARTEL · "Editorial Precision" design system ─────────────────────────
+   Warm paper surfaces, ink typography, hairline structure, one cobalt accent.
+   Severity colours are reserved for risk and always ship with a shape + text label. */
 @theme {
-  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --font-serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+
+  --color-paper: #f4f2ed;     /* page */
+  --color-paper-2: #ebe8e1;   /* sunken wells */
+  --color-sheet: #fbfaf7;     /* raised sheets */
+  --color-ink: #18181b;       /* primary text */
+  --color-ink-2: #4a4843;     /* secondary text */
+  --color-ink-3: #6f6b62;     /* metadata (4.7:1 on paper) */
+  --color-rule: #e0dcd2;      /* hairlines */
+  --color-rule-2: #c9c4b8;    /* stronger hairlines, inputs */
+
+  --color-accent: #2f3fcf;    /* cobalt: the single deliberate accent */
+  --color-accent-ink: #2433b0;
+  --color-accent-soft: #e7e9fa;
+
+  /* risk / severity: reserved, never decorative */
+  --color-crit: #b42318;  --color-crit-soft: #f7e4e0;
+  --color-high: #b54a12;  --color-high-soft: #f6e8dd;
+  --color-med: #8f6200;   --color-med-soft: #f3ecd9;
+  --color-low: #56616f;   --color-low-soft: #e6e9ed;
+  --color-good: #2b6542;  --color-good-soft: #e0ede4;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 }
 
-html, body, #root { min-height: 100%; }
-body {
-  background: #070b14;
-  color: #e2e8f0;
-  -webkit-font-smoothing: antialiased;
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  html, body, #root { min-height: 100%; }
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: break-word;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "ss01", "cv11";
+  }
+  ::selection { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 3px; }
+  button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  a { color: inherit; }
 }
 
-.card {
-  background: #0d1424;
-  border: 1px solid #1c2840;
-  border-radius: 14px;
+@layer components {
+  /* small uppercase technical label */
+  .kicker {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.2;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-ink-3);
+  }
+  .serif { font-family: var(--font-serif); font-weight: 400; letter-spacing: -0.01em; }
+  .num { font-variant-numeric: tabular-nums; }
+  .wrap-any { overflow-wrap: anywhere; }
+  .hairline { border-color: var(--color-rule); }
+  /* a faint technical grid used only behind the upload intake */
+  .grid-paper {
+    background-image:
+      linear-gradient(to right, color-mix(in oklab, var(--color-rule) 55%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in oklab, var(--color-rule) 55%, transparent) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--color-rule-2) transparent; }
 }
-.label {
-  font-size: 11px;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  color: #7c8aa5;
-  font-weight: 600;
-}
-.break-anywhere { overflow-wrap: anywhere; }
+
+@keyframes pulse-dot { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+.pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+@keyframes sweep { from { transform: translateX(-100%) } to { transform: translateX(250%) } }
+.sweep { animation: sweep 1.6s var(--ease-out-quart) infinite; }
 @keyframes spin { to { transform: rotate(360deg) } }
-.spin { animation: spin 1s linear infinite; }
+.spin { animation: spin 0.9s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}
+@media print {
+  body { background: white; }
+}

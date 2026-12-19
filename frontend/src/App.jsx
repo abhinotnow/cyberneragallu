@@ -1,8 +1,46 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
+import { Plus } from 'lucide-react'
 import { analyzeApk, getAnalysis, reanalyze } from './api'
+import { Button, T } from './components/kit'
 import ProgressScreen from './components/ProgressScreen'
 import ReportScreen from './components/ReportScreen'
 import UploadScreen from './components/UploadScreen'
+
+const STEPS = [['upload', 'Intake'], ['progress', 'Analysis'], ['report', 'Report']]
+
+function Shell({ screen, onNew, children }) {
+  const idx = STEPS.findIndex(([k]) => k === screen)
+  return (
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-30 h-[52px] border-b border-rule bg-paper">
+        <div className="mx-auto flex h-full w-full max-w-[1240px] items-center justify-between gap-4 px-5 sm:px-8">
+          <button type="button" onClick={onNew} className="flex items-center gap-2.5" aria-label="CUDA CARTEL, start a new analysis">
+            <span aria-hidden className="grid h-5 w-5 grid-cols-2 gap-[2px]">
+              <span className="bg-ink" /><span className="bg-ink" /><span className="bg-ink" /><span className="bg-accent" />
+            </span>
+            <span className="font-mono text-[12px] font-medium tracking-[0.12em] text-ink">CUDA CARTEL</span>
+            <span className="hidden text-[13px] text-ink-3 md:inline">/ File security analysis</span>
+          </button>
+          <nav aria-label="Progress" className="hidden items-center gap-2 font-mono text-[11px] sm:flex">
+            {STEPS.map(([k, label], i) => (
+              <span key={k} className="flex items-center gap-2">
+                {i > 0 && <span className="h-px w-5 bg-rule-2" />}
+                <span aria-current={i === idx ? 'step' : undefined} className={i === idx ? 'text-ink' : i < idx ? 'text-ink-2' : 'text-ink-3'}>
+                  {String(i + 1).padStart(2, '0')} {label}
+                </span>
+              </span>
+            ))}
+          </nav>
+          {screen !== 'upload'
+            ? <Button size="sm" variant="secondary" onClick={onNew}><Plus className="h-3.5 w-3.5" /> New analysis</Button>
+            : <span className="w-[1px]" />}
+        </div>
+      </header>
+      <div className="flex-1">{children}</div>
+    </div>
+  )
+}
 
 // Screens: upload -> progress (real backend stages, polled) -> report
 export default function App() {
@@ -21,6 +59,7 @@ export default function App() {
     const tick = async () => {
       try {
         const data = await getAnalysis(id)
+        setError('')
         setJob(data)
         if (data.status === 'failed') return
         if (data.status === 'completed') {
@@ -69,11 +108,19 @@ export default function App() {
 
   const reset = () => { stopPolling(); setJob(null); setError(''); setScreen('upload') }
 
+  useEffect(() => { window.scrollTo({ top: 0 }) }, [screen])
+
   return (
-    <main className="min-h-screen bg-[radial-gradient(ellipse_at_top,_rgba(34,211,238,0.07),_transparent_55%)]">
-      {screen === 'upload' && <UploadScreen onSubmit={start} busy={busy} error={error} />}
-      {screen === 'progress' && <ProgressScreen job={job} fileName={fileName} onBack={reset} />}
-      {screen === 'report' && job && <ReportScreen job={job} onNew={reset} onToggleReanalyse={toggleAndReanalyse} busy={busy} />}
-    </main>
+    <MotionConfig reducedMotion="user">
+      <Shell screen={screen} onNew={reset}>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div key={screen} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={T.fast}>
+            {screen === 'upload' && <UploadScreen onSubmit={start} busy={busy} error={error} />}
+            {screen === 'progress' && <ProgressScreen job={job} fileName={fileName} onBack={reset} error={error} />}
+            {screen === 'report' && job && <ReportScreen job={job} onToggleReanalyse={toggleAndReanalyse} busy={busy} />}
+          </motion.div>
+        </AnimatePresence>
+      </Shell>
+    </MotionConfig>
   )
 }
