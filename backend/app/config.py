@@ -75,7 +75,11 @@ class Settings:
     llm_provider: str = field(default_factory=lambda: (_env("LLM_PROVIDER") or "anthropic").lower())
     llm_api_key: str = field(default_factory=lambda: _env("LLM_API_KEY"))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL") or ("gemini-2.5-flash" if (_env("LLM_PROVIDER") or "").lower() == "gemini" else "claude-opus-5-5"))
-    llm_timeout: int = field(default_factory=lambda: _env_int("LLM_TIMEOUT", 120))
+    llm_timeout: int = field(default_factory=lambda: _env_int("LLM_TIMEOUT", 60))            # total budget for the AI explanation
+    llm_attempt_timeout: int = field(default_factory=lambda: _env_int("LLM_ATTEMPT_TIMEOUT", 35))  # max wait on the primary model
+    llm_fallback_models: list = field(default_factory=lambda: [m.strip() for m in (
+        _env("LLM_FALLBACK_MODELS") or ("gemini-3.1-flash-lite" if (_env("LLM_PROVIDER") or "").lower() == "gemini" else "")).split(",") if m.strip()])
+    llm_thinking: str = field(default_factory=lambda: (_env("LLM_THINKING") or "low").lower())  # Gemini thinking depth: low is much faster
     llm_fallbacks: str = field(default_factory=lambda: (_env("LLM_FALLBACKS") or "default").lower())
     llm_multimodal: bool = field(default_factory=lambda: _env_bool("LLM_MULTIMODAL", True))
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, BarChart3, Bot, Check, ClipboardCopy, Download, EyeOff, FileJson, Info, ListChecks, RefreshCw, ShieldQuestion, Sparkles, Upload } from 'lucide-react'
+import { AlertTriangle, BarChart3, Bot, Check, Loader2, ClipboardCopy, Download, EyeOff, FileJson, Info, ListChecks, RefreshCw, ShieldQuestion, Sparkles, Upload } from 'lucide-react'
 import { reportDownloadUrl, reportPdfUrl } from '../api'
 import { CategoryBars, RiskBand, SeverityBar, StatTiles, TopContributions } from './Charts'
 import IdentityComparison from './IdentityComparison'
@@ -64,7 +64,9 @@ export default function ReportScreen({ job, onNew, onToggleReanalyse, busy }) {
             <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
               <span className={`rounded-md px-2 py-1 font-semibold ${on ? 'bg-cyan-400/15 text-cyan-200' : 'bg-slate-700/60 text-slate-200'}`}>{job.mode_label}</span>
               <span className={`inline-flex items-center gap-1 rounded-md px-2 py-1 ${rep.generated_by === 'llm' ? 'bg-violet-400/15 text-violet-200' : 'bg-slate-700/60 text-slate-300'}`}>
-                {rep.generated_by === 'llm' ? <><Sparkles className="h-3 w-3" /> AI-assisted explanation</> : <><Bot className="h-3 w-3" /> Rule-based explanation</>}
+                {rep.generated_by === 'llm' ? <><Sparkles className="h-3 w-3" /> AI-assisted explanation</>
+                  : job.ai_status === 'pending' ? <><Loader2 className="spin h-3 w-3" /> Rule-based report · AI explanation on its way…</>
+                  : <><Bot className="h-3 w-3" /> Rule-based explanation</>}
               </span>
               {job.input_note && <span className="rounded-md bg-slate-700/60 px-2 py-1 text-slate-300">{job.input_note}</span>}
               {job.static_analysis.cached && <span className="rounded-md bg-slate-700/60 px-2 py-1 text-slate-300">Previously analysed: static results reused from {new Date(job.static_analysis.analysed_at).toLocaleString()}</span>}

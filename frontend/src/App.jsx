@@ -22,8 +22,13 @@ export default function App() {
       try {
         const data = await getAnalysis(id)
         setJob(data)
-        if (data.status === 'completed') { setScreen('report'); return }
         if (data.status === 'failed') return
+        if (data.status === 'completed') {
+          setScreen('report')  // the rule-based report is shown at once
+          if (data.ai_status !== 'pending') return
+          timer.current = setTimeout(tick, 2000)  // keep polling quietly until the AI explanation replaces it
+          return
+        }
       } catch (e) {
         setError(`Lost contact with the backend: ${e.message}`)
       }

@@ -230,16 +230,33 @@ def _finish_common(job: AnalysisResult, app: AppInfo, static: StaticAnalysis) ->
     _stage(job, "report_generation", "running")
     with _LOCK:
         snapshot = job.model_copy(deep=True)
-    report = llm.generate_report(snapshot)
+    base = llm.build_base_report(snapshot)
+    ai = settings.llm_configured
 
+    # The report is complete as soon as the rule-based version exists (about a second); the AI explanation is
+    # written afterwards and replaces it, so a slow or overloaded LLM never keeps the user waiting.
     def finish(j: AnalysisResult) -> None:
-        j.report = report
-        j.google_play = snapshot.google_play  # may carry the icon assessment
+        j.report = base
         j.status = "completed"
         j.completed_at = utcnow()
+        j.ai_status = "pending" if ai else "not_configured"
 
     _set(job, finish)
     _stage(job, "report_generation", "completed",
-           "AI-assisted explanation generated." if report.generated_by == "llm" else "Deterministic report generated (AI explanation unavailable).")
+           "Rule-based report ready; the AI explanation is being written in the background." if ai else "Deterministic report generated (AI explanation not configured).")
+    with _LOCK:
+        cache.save_report(job)
+    if not ai:
+        return
+    report = llm.generate_ai_report(snapshot, base)
+
+    def upgrade(j: AnalysisResult) -> None:
+        j.report = report
+        j.google_play = snapshot.google_play  # may carry the icon assessment
+        j.ai_status = "completed" if report.generated_by == "llm" else "failed"
+
+    _set(job, upgrade)
+    _stage(job, "report_generation", "completed",
+           f"AI-assisted explanation generated ({report.llm_model})." if report.generated_by == "llm" else "AI explanation unavailable; rule-based report kept.")
     with _LOCK:
         cache.save_report(job)

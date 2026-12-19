@@ -74,7 +74,7 @@ def wait(client, analysis_id: str, timeout: float = 60):
         r = client.get(f"/api/analyze/{analysis_id}")
         assert r.status_code == 200
         body = r.json()
-        if body["status"] in ("completed", "failed"):
+        if body["status"] == "failed" or (body["status"] == "completed" and body.get("ai_status") != "pending"):
             return body
         time.sleep(0.2)
     raise AssertionError("analysis did not finish in time")

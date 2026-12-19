@@ -271,6 +271,7 @@ class AnalysisResult(BaseModel):
     google_play: GooglePlayVerification = Field(default_factory=GooglePlayVerification)
     risk_assessment: Optional[RiskAssessment] = None
     report: Optional[Report] = None
+    ai_status: Literal["not_configured", "pending", "completed", "failed"] = "not_configured"  # AI explanation arrives after the report
     error: Optional[str] = None
 
 

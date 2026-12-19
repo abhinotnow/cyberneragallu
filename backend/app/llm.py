@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import logging
 import re
 from typing import Any, Optional
@@ -189,7 +190,27 @@ def _icon_images(result: AnalysisResult) -> list[dict[str, Any]]:
     ]
 
 
+# Models that hit a quota (429) or are overloaded are skipped for a while instead of being retried on every report.
+_COOLDOWN: dict[str, float] = {}
+_USED = threading.local()  # which model actually produced the last answer (primary or a fallback)
+
+
+def _gemini_thinking(model: str, types):
+    level = settings.llm_thinking
+    if level in ("", "default", "off"):
+        return None
+    if model.startswith("gemini-2"):  # 2.x models take a token budget instead of a level
+        return types.ThinkingConfig(thinking_budget={"minimal": 0, "low": 1024, "medium": 4096}.get(level, 1024))
+    return types.ThinkingConfig(thinking_level=level)
+
+
 def _call_gemini(content: list[dict[str, Any]]) -> dict[str, Any]:
+    """One attempt per model in [LLM_MODEL, *LLM_FALLBACK_MODELS], all within one total time budget (LLM_TIMEOUT).
+
+    Quota errors (429) and overload/timeouts (503/504) move straight to the next model, so a busy or exhausted
+    model costs seconds, not minutes. Free-tier keys hit both often."""
+    import time as _time
+
     from google import genai
     from google.genai import errors, types
 
@@ -200,37 +221,56 @@ def _call_gemini(content: list[dict[str, Any]]) -> dict[str, Any]:
         elif block["type"] == "image":
             src = block["source"]
             parts.append(types.Part.from_bytes(data=base64.b64decode(src["data"]), mime_type=src["media_type"]))
-    client = genai.Client(api_key=settings.llm_api_key,
-                          http_options=types.HttpOptions(timeout=settings.llm_timeout * 1000))
-    import time as _time
 
-    config = types.GenerateContentConfig(
-        system_instruction=SYSTEM_PROMPT,
-        response_mime_type="application/json",
-        response_json_schema=OUTPUT_SCHEMA,
-        max_output_tokens=16000,
-    )
-    try:
-        for attempt in range(4):  # retry transient 5xx (overloaded/unavailable) with backoff
+    deadline = _time.monotonic() + settings.llm_timeout
+    chain = list(dict.fromkeys([settings.llm_model, *settings.llm_fallback_models]))
+    now = _time.monotonic()
+    ready = [m for m in chain if _COOLDOWN.get(m, 0) <= now] or chain[-1:]
+    problems: list[str] = []
+    for model in ready:
+        left = deadline - _time.monotonic()
+        if left < 5:
+            problems.append("time budget used up")
+            break
+        # the primary may use most of the budget, but always leave a fallback room to answer
+        budget = left if model == ready[-1] else max(5.0, min(left - 15, settings.llm_attempt_timeout))
+        client = genai.Client(api_key=settings.llm_api_key, http_options=types.HttpOptions(timeout=int(budget * 1000)))
+        config = types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT, response_mime_type="application/json",
+                                             response_json_schema=OUTPUT_SCHEMA, max_output_tokens=8192,
+                                             thinking_config=_gemini_thinking(model, types))
+        try:
             try:
-                response = client.models.generate_content(
-                    model=settings.llm_model, contents=[types.Content(role="user", parts=parts)], config=config)
-                break
-            except errors.ServerError:
-                if attempt == 3:
+                response = client.models.generate_content(model=model, contents=[types.Content(role="user", parts=parts)], config=config)
+            except errors.ClientError as exc:
+                if exc.code == 400 and "thinking" in str(exc.message).lower():  # model without thinking controls
+                    config.thinking_config = None
+                    response = client.models.generate_content(model=model, contents=[types.Content(role="user", parts=parts)], config=config)
+                else:
                     raise
-                _time.sleep(2 * (attempt + 1))
-    except errors.ClientError as exc:
-        raise RuntimeError(f"Gemini rejected the request ({exc.code}): {str(exc.message)[:200]}") from exc
-    except errors.ServerError as exc:
-        raise RuntimeError(f"Gemini server error ({exc.code})") from exc
-    except Exception as exc:
-        raise RuntimeError(f"Could not reach Gemini: {type(exc).__name__}") from exc
-    text = response.text
-    if not text:
-        reason = response.candidates[0].finish_reason if response.candidates else "no candidates"
-        raise RuntimeError(f"Gemini returned no text ({reason})")
-    return json.loads(text)
+        except errors.ClientError as exc:
+            if exc.code == 429:
+                _COOLDOWN[model] = _time.monotonic() + 900
+                problems.append(f"{model}: quota exhausted (429)")
+                continue
+            if exc.code in (404, 403):
+                problems.append(f"{model}: not available to this key ({exc.code})")
+                continue
+            raise RuntimeError(f"Gemini rejected the request ({exc.code}): {str(exc.message)[:200]}") from exc
+        except errors.ServerError as exc:
+            _COOLDOWN[model] = _time.monotonic() + 120
+            problems.append(f"{model}: busy ({exc.code})")
+            continue
+        except Exception as exc:  # timeouts / network
+            problems.append(f"{model}: {type(exc).__name__}")
+            continue
+        text = response.text
+        if not text:
+            reason = response.candidates[0].finish_reason if response.candidates else "no candidates"
+            problems.append(f"{model}: no text ({reason})")
+            continue
+        _USED.model = model
+        return json.loads(text)
+    raise RuntimeError("Gemini did not answer in time - " + "; ".join(problems or ["no model available"]))
 
 
 def _call_provider(content: list[dict[str, Any]]) -> dict[str, Any]:
@@ -295,7 +335,7 @@ def merge_llm_output(result: AnalysisResult, data: dict[str, Any], base: Report,
     points, dropped_t = _statements(data.get("technical_points"), valid)
     report = base.model_copy(deep=True)
     report.generated_by = "llm"
-    report.llm_model = settings.llm_model
+    report.llm_model = getattr(_USED, "model", None) or settings.llm_model
     nt = report.non_technical
     headline = str(data.get("headline", "")).strip()
     summary = str(data.get("summary", "")).strip()
@@ -330,13 +370,20 @@ def merge_llm_output(result: AnalysisResult, data: dict[str, Any], base: Report,
     return report
 
 
-def generate_report(result: AnalysisResult) -> Report:
+def build_base_report(result: AnalysisResult) -> Report:
+    """Rule-based report, available immediately (about a second after upload)."""
     base = build_deterministic(result)
-    result.report = base  # so the evidence package can include limitations
     if not settings.llm_configured:
         base.llm_note = ("AI explanation not configured (set LLM_PROVIDER=anthropic or gemini, LLM_API_KEY, LLM_MODEL); "
                          "this report was generated deterministically from the rule-based findings.")
-        return base
+    else:
+        base.llm_note = "The AI explanation is being written; this rule-based report updates automatically when it is ready."
+    return base
+
+
+def generate_ai_report(result: AnalysisResult, base: Report) -> Report:
+    """AI explanation merged into the base report, or the base report with a note if the AI is unavailable."""
+    result.report = base  # so the evidence package can include limitations
     images = _icon_images(result)
     package = build_evidence_package(result)
     content: list[dict[str, Any]] = []
@@ -344,10 +391,18 @@ def generate_report(result: AnalysisResult) -> Report:
         content.append({"type": "text", "text": "Image 1: icon extracted from the uploaded APK. Image 2: icon of the Google Play candidate listing."})
         content.extend(images)
     content.append({"type": "text", "text": "Evidence package (JSON):\n" + json.dumps(package, ensure_ascii=False)})
+    _USED.model = None
     try:
         data = _call_provider(content)
         return merge_llm_output(result, data, base, images_sent=bool(images))
     except Exception as exc:
         log.warning("LLM failed, using deterministic report: %s", exc)
-        base.llm_note = f"AI explanation unavailable ({str(exc)[:160]}); this report was generated deterministically from the rule-based findings."
-        return base
+        out = base.model_copy(deep=True)
+        out.llm_note = f"AI explanation unavailable ({str(exc)[:220]}); this report was generated deterministically from the rule-based findings."
+        return out
+
+
+def generate_report(result: AnalysisResult) -> Report:
+    """Synchronous helper: base report, upgraded by the AI when configured."""
+    base = build_base_report(result)
+    return generate_ai_report(result, base) if settings.llm_configured else base

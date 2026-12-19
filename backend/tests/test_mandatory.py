@@ -4,6 +4,7 @@ Google Play is faked here so the suite is deterministic and offline; the live
 Google Play check is in tests/live_google_check.py.
 """
 import json
+import time
 
 from google_play_scraper.exceptions import NotFoundError
 
@@ -521,3 +522,61 @@ def test_iot_loader_stub_and_av_escalation():
     few = dyn.model_copy(update={"av_malicious": 3, "findings": []})
     clean_st = st.model_copy(update={"findings": []})
     assert risk.evaluate(clean_st, few, None, False).category == "Suspicious"
+
+
+def test_report_ready_before_ai_finishes(client, apks, monkeypatch):
+    """The rule-based report is served as soon as it exists; the AI explanation replaces it when it arrives."""
+    import threading
+    monkeypatch.setattr(settings, "llm_api_key", "sk-test-not-real")
+    gate = threading.Event()
+
+    def slow_llm(content):
+        gate.wait(10)
+        return {"headline": "AI headline", "summary": "AI summary.", "what_the_app_appears_to_do": "x", "key_concerns": [],
+                "recommendations": ["Do not install it."], "identity_summary": "", "technical_summary": "t", "technical_points": [],
+                "icon_assessment": "not_compared", "icon_observations": ""}
+
+    monkeypatch.setattr(llm, "_call_provider", slow_llm)
+    aid = upload(client, apks["suspicious"], google=False).json()["analysis_id"]
+    deadline = time.time() + 10
+    while True:
+        body = client.get(f"/api/analyze/{aid}").json()
+        if body["status"] == "completed" or time.time() > deadline:
+            break
+        time.sleep(0.1)
+    assert body["status"] == "completed" and body["ai_status"] == "pending"
+    assert body["report"]["generated_by"] == "deterministic" and "being written" in body["report"]["llm_note"]
+    assert client.get(f"/api/report/{aid}/pdf").status_code == 200  # downloadable while the AI is still writing
+    gate.set()
+    body = wait(client, aid)
+    assert body["ai_status"] == "completed" and body["report"]["generated_by"] == "llm"
+
+
+def test_gemini_falls_back_when_primary_out_of_quota(monkeypatch):
+    """429 on the primary model moves straight to the fallback model (no retries), and the primary is cooled down."""
+    from google import genai
+    from google.genai import errors
+    calls = []
+
+    class FakeModels:
+        def generate_content(self, model, contents, config):
+            calls.append(model)
+            if model == "primary-model":
+                raise errors.ClientError(429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}})
+            return type("R", (), {"text": '{"headline": "from fallback"}', "candidates": []})()
+
+    class FakeClient:
+        def __init__(self, api_key, http_options=None):
+            self.models = FakeModels()
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    monkeypatch.setattr(settings, "llm_provider", "gemini")
+    monkeypatch.setattr(settings, "llm_api_key", "k")
+    monkeypatch.setattr(settings, "llm_model", "primary-model")
+    monkeypatch.setattr(settings, "llm_fallback_models", ["fast-fallback"])
+    monkeypatch.setattr(llm, "_COOLDOWN", {})
+    assert llm._call_provider([{"type": "text", "text": "x"}]) == {"headline": "from fallback"}
+    assert calls == ["primary-model", "fast-fallback"] and llm._USED.model == "fast-fallback"
+    calls.clear()
+    llm._call_provider([{"type": "text", "text": "x"}])
+    assert calls == ["fast-fallback"]  # primary skipped while cooling down after the quota error
