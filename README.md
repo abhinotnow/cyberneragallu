@@ -1,8 +1,8 @@
-# CUDA CARTEL: AI-Assisted Android APK & Binary Security Analyzer
+# Cyberneragallu: AI-Assisted Android APK & Binary Security Analyzer
 
-> **Theme:** Cybersecurity (Anomaly Detection) · **Team:** Pranav Raj, Abhinav, Prathik, Darshitha
+> **Theme:** Cybersecurity (Anomaly Detection) · **Team:** CUDA CARTEL (Pranav Raj, Abhinav, Prathik, Darshitha)
 
-Everyday users who sideload Android APKs or inspect suspicious files cannot easily interpret raw scanner output, permission lists, or signer certificates. **CUDA CARTEL** correlates static analysis, optional Google Play identity verification, and hash-only threat intelligence into an **explainable, evidence-linked security report** with both a plain-language **Simple View** and a deep **Technical View**.
+Everyday users who sideload Android APKs or inspect suspicious files cannot easily interpret raw scanner output, permission lists, or signer certificates. **Cyberneragallu** correlates static analysis, optional Google Play identity verification, and hash-only threat intelligence into an **explainable, evidence-linked security report** with both a plain-language **Simple View** and a deep **Technical View**.
 
 > **Core contribution:** We did not invent static or dynamic malware analysis—we built the **correlation, transparent scoring, and presentation of evidence**: explainable warnings, contextual risk, and optional Google Play identity comparison.
 
