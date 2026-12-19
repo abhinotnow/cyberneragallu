@@ -26,7 +26,7 @@ flowchart TD
     L --> UI
 ```
 
-### Why It Stands Out for Judges
+### Key Capabilities
 - **Instant + Non-Blocking AI:** A deterministic rule-based report appears ~1 second after upload; when an LLM (Gemini or Claude) is configured, it enriches the explanation asynchronously with **strict JSON-schema output**, **evidence-ID validation** (hallucinated IDs are dropped), and **multimodal icon comparison** when Google Play verification is ON.
 - **Google Play Verification Toggle (ON vs. OFF):**
   - **OFF:** Zero network calls to Google; pure offline static + optional hash lookup.
@@ -150,7 +150,7 @@ Shared contract: `backend/app/schemas.py` (`AnalysisResult`). OFF mode always se
 | **1 · Static Analysis** | `app/static/` (`androguard_engine`, `mobsf_client`, `rules`, `engine`) |
 | **2 · Google & Dynamic** | `app/google_play.py`, `app/dynamic.py` |
 | **3 · Backend & AI** | `app/main.py`, `schemas.py`, `pipeline.py`, `risk.py`, `llm.py`, `report.py`, `cache.py`, `config.py` |
-| **4 · Frontend & Demo** | `frontend/`, demo script & PDF/UI presentation |
+| **4 · Frontend & Reporting** | `frontend/`, PDF/UI presentation |
 
 ---
 
