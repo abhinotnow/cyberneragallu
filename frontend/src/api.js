@@ -11,10 +11,11 @@ async function handle(res) {
   return res.json()
 }
 
-export async function analyzeApk(file, googleVerification) {
+export async function analyzeApk(file, googleVerification, archivePassword = '') {
   const form = new FormData()
   form.append('file', file, file.name)
   form.append('google_verification', googleVerification ? 'true' : 'false')
+  if (archivePassword) form.append('archive_password', archivePassword)
   return handle(await fetch('/api/analyze', { method: 'POST', body: form }))
 }
 

@@ -374,3 +374,34 @@ def test_pdf_report_download(client, apks):
         assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
         assert pdf.content[:5] == b"%PDF-" and len(pdf.content) > 3000
         assert ".pdf" in pdf.headers["content-disposition"]
+
+
+def _aes_zip(entries: dict, pwd: bytes) -> bytes:
+    import io, pyzipper
+    buf = io.BytesIO()
+    with pyzipper.AESZipFile(buf, "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as zf:
+        zf.setpassword(pwd)
+        for n, d in entries.items():
+            zf.writestr(n, d)
+    return buf.getvalue()
+
+
+def test_malwarebazaar_style_encrypted_zips(client, apks):
+    benign = apks["benign"].read_bytes()
+    post = lambda name, data, pw="": client.post("/api/analyze", files={"file": (name, data, "application/zip")},
+                                                 data={"google_verification": "false", "archive_password": pw})
+    # AES zip, password "infected", sample named <sha256>.apk -> opened automatically
+    r = post("sample.zip", _aes_zip({"abc123.apk": benign}, b"infected"))
+    assert r.status_code == 202, r.text
+    body = wait(client, r.json()["analysis_id"])
+    assert body["status"] == "completed" and "password-protected" in body["input_note"]
+    assert body["app"]["package_name"] == "com.cudacartel.demo.notes"
+    # custom password supplied by the user
+    r = post("sample.zip", _aes_zip({"x.apk": benign}, b"s3cret"), "s3cret")
+    assert r.status_code == 202, r.text
+    # wrong / missing password -> clear message, no crash
+    r = post("sample.zip", _aes_zip({"x.apk": benign}, b"s3cret"))
+    assert r.status_code == 400 and "password" in r.json()["detail"]
+    # encrypted ELF (not an Android app) -> says what it is
+    r = post("elf.zip", _aes_zip({"deadbeef.elf": b"\x7fELF" + b"\0" * 60}, b"infected"))
+    assert r.status_code == 400 and "ELF" in r.json()["detail"] and "deadbeef.elf" in r.json()["detail"]

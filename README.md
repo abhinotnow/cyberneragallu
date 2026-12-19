@@ -66,6 +66,7 @@ Tests: `cd backend; .venv\Scripts\python -m pytest -v` (offline) and `.venv\Scri
 | `.zip` | Searched (including nested folders and one level of nested bundles/zips) for APKs; the base/largest one is analysed, and the report says if others were skipped |
 | Folder (drag a folder in, or "Choose a folder instead") | The browser lists every `.apk/.xapk/.apks/.apkm/.zip` inside; one file is picked and uploaded |
 | `.aab` | Rejected with a message: convert with `bundletool` first |
+| Password-protected `.zip` (ZipCrypto or AES, e.g. MalwareBazaar downloads) | The password `infected` is tried automatically; another password can be typed in the upload screen. Non-Android files inside (ELF, Windows EXE…) are reported by name and type |
 
 Hashes, cache and VirusTotal lookups always use the SHA-256 of the APK actually analysed, not of the container. Archives are read with entry-count and expanded-size limits.
 

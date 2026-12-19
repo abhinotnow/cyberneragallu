@@ -32,10 +32,10 @@ export default function App() {
     tick()
   }, [])
 
-  const start = async (file, google) => {
+  const start = async (file, google, password = '') => {
     setBusy(true); setError(''); setJob(null); setFileName(file.name)
     try {
-      const accepted = await analyzeApk(file, google)
+      const accepted = await analyzeApk(file, google, password)
       setScreen('progress')
       poll(accepted.analysis_id)
     } catch (e) {

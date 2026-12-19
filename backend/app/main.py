@@ -52,7 +52,7 @@ def _start(target, *args) -> None:
 
 
 @app.post("/api/analyze", response_model=AnalyzeAccepted, status_code=202)
-async def analyze(file: UploadFile = File(...), google_verification: bool = Form(True)):
+async def analyze(file: UploadFile = File(...), google_verification: bool = Form(True), archive_password: str = Form("")):
     name = Path(file.filename or "upload.apk").name
     if not name.lower().endswith(ingest.ACCEPTED_EXT + (".aab",)):
         raise HTTPException(400, "Unsupported file type. Upload an .apk, an .xapk/.apks/.apkm bundle, or a .zip containing APKs.")
@@ -73,7 +73,7 @@ async def analyze(file: UploadFile = File(...), google_verification: bool = Form
         if size == 0:
             raise HTTPException(400, "The uploaded file is empty.")
         try:
-            got = ingest.normalise(raw_path, name)
+            got = ingest.normalise(raw_path, name, archive_password[:200])
         except ingest.InputError as exc:
             raise ApkValidationError(str(exc)) from exc
         apk_path = got.apk_path
