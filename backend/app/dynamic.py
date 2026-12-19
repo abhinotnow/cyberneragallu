@@ -105,7 +105,8 @@ def _virustotal(sha256: str) -> DynamicAnalysis:
         add("low", "Sensitive API calls observed at runtime", "API calls highlighted by the sandbox during execution.", calls[:8], "dyn:calls")
 
     sandboxed = bool(summary)
-    score = round(min(10.0, malicious / max(total, 1) * 20), 1) if total else None  # 0-10 scale, 50%+ engines => 10
+    # VirusTotal has no sandbox verdict score: the antivirus ratio is reputation and is reported as av_malicious/av_total.
+    score = None
     tags = sorted(set((summary.get("tags") or []) + (attrs.get("tags") or [])))[:20]
     msg = (f"Existing VirusTotal report: {malicious}/{total} antivirus engines flag this file"
            + ("; sandbox behaviour summary included." if sandboxed else "; no sandbox behaviour summary is available."))

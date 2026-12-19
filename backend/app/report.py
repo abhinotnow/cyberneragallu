@@ -48,6 +48,30 @@ FILE_HEADLINES = {
 }
 
 
+def _headline(result: AnalysisResult, cat: str) -> str:
+    """Headline that names what actually decided the category (evidence, antivirus reputation, sandbox, or a hold)."""
+    ra, dyn = result.risk_assessment, result.dynamic_analysis
+    noun = "file" if _is_file(result) else "APK"
+    by = ra.decided_by if ra else "evidence"
+    if by == "antivirus" and dyn and dyn.av_total:
+        fam = f" (family: {dyn.family[0]})" if dyn.family else ""
+        if cat == "High Risk":
+            return f"High risk: {dyn.av_malicious} of {dyn.av_total} antivirus engines identify this exact {noun} as malicious{fam}."
+        return f"Suspicious: {dyn.av_malicious} of {dyn.av_total} antivirus engines flag this exact {noun}{fam}."
+    if by == "sandbox" and dyn:
+        return f"High risk: an existing {dyn.provider} sandbox analysis rated this {noun} {dyn.score}/10."
+    if by == "held":
+        return f"Suspicious: many warning signs add up, but none is strong enough on its own to call this {noun} high risk."
+    return (FILE_HEADLINES if _is_file(result) else HEADLINES)[cat]
+
+
+def _score_sentence(ra) -> str:
+    if not ra:
+        return "No risk score could be computed."
+    base = f"Its risk score is {ra.score}/100 ({ra.category})"
+    return base + (f". {ra.adjustment}" if ra.adjustment else ".")
+
+
 def _is_file(result: AnalysisResult) -> bool:
     return bool(result.static_analysis and result.static_analysis.artifact != "android_apk")
 
@@ -202,7 +226,9 @@ def build_deterministic(result: AnalysisResult) -> Report:
         label = app.file_type or "file"
         does = (f"Format: {label}. "
                 + ("Its contents indicate it can: " + "; ".join(f.title.lower() for f in beh[:6]) + "." if beh
-                   else "No specific behaviour indicators were found in its contents."))
+                   else "No specific behaviour indicators were found in its contents"
+                        + ("; it is packed or encrypted, which hides its behaviour from static analysis." if any(
+                            f.capability == "packer" for f in (st.findings if st else [])) else ".")))
     else:
         caps = _capabilities(result)
         name = app.name or app.package_name or "This app"
@@ -219,12 +245,12 @@ def build_deterministic(result: AnalysisResult) -> Report:
 
     n_findings = len(findings)
     if _is_file(result):
-        summary = (f"{name} ({app.file_type or 'file'}) was analysed with the {st.engine if st else 'static'} engine. "
-                   f"It scored {ra.score if ra else 0}/100 on our evidence-based rules ({cat}), from {n_findings} findings.")
+        summary = (f"{name} ({app.file_type or 'file'}) was analysed with the {st.engine if st else 'static'} engine "
+                   f"and produced {n_findings} findings. " + _score_sentence(ra))
     else:
         summary = (f"{name} ({app.package_name}) was checked with the {st.engine if st else 'static'} engine"
-                   f"{' and compared with Google Play' if result.google_verification_enabled else ''}. "
-                   f"It scored {ra.score if ra else 0}/100 on our evidence-based rules ({cat}), from {n_findings} findings.")
+                   f"{' and compared with Google Play' if result.google_verification_enabled else ''}, "
+                   f"producing {n_findings} findings. " + _score_sentence(ra))
 
     tech_points = []
     for f in sorted(findings.values(), key=lambda f: ["critical", "high", "medium", "low", "info"].index(f.severity)):
@@ -235,7 +261,8 @@ def build_deterministic(result: AnalysisResult) -> Report:
     if _is_file(result):
         rows = (st.file_details or {}).get("summary", [])
         tech_summary = (f"Engine: {st.engine}. " + "; ".join(f"{k}: {v}" for k, v in rows[:8])
-                        + f". {len(st.urls)} URLs, {len(st.ip_addresses)} hardcoded IPs. Risk score {ra.score if ra else 0}/100 ({cat}).")
+                        + f". {len(st.urls)} URLs, {len(st.ip_addresses)} hardcoded IPs. Risk score {ra.score if ra else 0}/100 ({cat})."
+                        + (f" {ra.adjustment}" if ra and ra.adjustment else ""))
     else:
         tech_summary = (
             f"Engine: {st.engine if st else 'n/a'}. {len(st.permissions) if st else 0} permissions "
@@ -243,12 +270,13 @@ def build_deterministic(result: AnalysisResult) -> Report:
             f"signature schemes: {', '.join(st.certificate.schemes) if st and st.certificate.schemes else 'none'}, "
             f"{len(st.urls) if st else 0} URLs, {len(st.ip_addresses) if st else 0} hardcoded IPs. "
             f"Risk score {ra.score if ra else 0}/100 ({cat})."
+            + (f" {ra.adjustment}" if ra and ra.adjustment else "")
         )
 
     return Report(
         generated_by="deterministic",
         non_technical=NonTechnicalReport(
-            headline=(FILE_HEADLINES if _is_file(result) else HEADLINES)[cat],
+            headline=_headline(result, cat),
             summary=summary,
             what_the_app_appears_to_do=does,
             key_concerns=concerns,

@@ -6,6 +6,7 @@ findings by severity, top score contributions.
 """
 from __future__ import annotations
 
+
 import io
 from collections import Counter
 from xml.sax.saxutils import escape
@@ -152,6 +153,8 @@ def build_pdf(job: AnalysisResult) -> bytes:
     # ---- verdict
     if r:
         story += [Paragraph("Risk verdict", H2), _band(r.score, r.category)]
+        if r.adjustment:
+            story.append(Paragraph(f"<b>Why this category:</b> {escape(_safe(r.adjustment))}", BODY))
         if nt and nt.headline:
             story += [P(nt.headline, ParagraphStyle("hl", parent=BODY, fontName="Helvetica-Bold", fontSize=10.5, leading=14))]
         if nt and nt.summary:

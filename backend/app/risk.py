@@ -150,9 +150,9 @@ def evaluate(static: Optional[StaticAnalysis], dynamic: Optional[DynamicAnalysis
         capped_totals[cat] = round(min(total, cap), 2)
         if total > cap:
             ra.rationale.append(f"{cat.replace('_', ' ').title()} subtotal {total:.1f} capped at {cap}.")
-    score = int(round(min(100.0, sum(capped_totals.values()))))
+    evidence = int(round(min(100.0, sum(capped_totals.values()))))
 
-    ra.score = score
+    ra.evidence_score = evidence
     ra.category_points = capped_totals
     ra.contributions = sorted([c for c in contributions if c.points > 0], key=lambda c: -c.points)
     ra.evidence_ids = [c.evidence_id for c in ra.contributions]
@@ -160,36 +160,63 @@ def evaluate(static: Optional[StaticAnalysis], dynamic: Optional[DynamicAnalysis
     strong = any(f.severity in ("high", "critical") and f.type in ("permission_combination", "code", "network", "dynamic", "identity", "scanner", "behaviour")
                  for f in findings)
     packer = any(f.capability == "packer" for f in static.findings)
-    dyn_score = dynamic.score if dynamic and dynamic.status == "completed" else None
+    dyn_done = bool(dynamic and dynamic.status == "completed")
+    # Only a real sandbox verdict counts here. VirusTotal's antivirus ratio is reputation, handled by the AV rule below.
+    sandbox_score = dynamic.score if dyn_done and dynamic.provider != "VirusTotal" else None
+    av_bad = dynamic.av_malicious if dyn_done and dynamic.av_malicious is not None else 0
+    av_total = (dynamic.av_total or 0) if dyn_done else 0
+    av_high = av_bad >= AV_HIGH_ENGINES or (av_bad >= 5 and av_total > 0 and av_bad / av_total >= 0.15)
 
-    av_bad = dynamic.av_malicious if dynamic and dynamic.status == "completed" and dynamic.av_malicious is not None else 0
-    av_total = (dynamic.av_total or 0) if dynamic else 0
-    if dyn_score is not None and dyn_score >= 8:
+    # 1) What the file's own weighted evidence says, on the documented bands.
+    score, reason, notes = evidence, None, []
+    if evidence >= THRESHOLD_HIGH and strong:
         ra.category = "High Risk"
-        ra.rationale.append(f"An existing sandbox report scored this sample {dyn_score}/10, which escalates the result to High Risk.")
-    elif av_bad >= AV_HIGH_ENGINES or (av_bad >= 5 and av_total and av_bad / av_total >= 0.15):
-        ra.category = "High Risk"
-        ra.rationale.append(f"{av_bad}/{av_total} antivirus engines independently flag this exact file (SHA-256 match), which escalates the result to High Risk.")
-    elif score >= THRESHOLD_HIGH and strong:
-        ra.category = "High Risk"
-    elif score >= THRESHOLD_SUSPICIOUS or av_bad >= AV_SUSPICIOUS_ENGINES:
+    elif evidence >= THRESHOLD_HIGH:
+        ra.category, ra.decided_by = "Suspicious", "held"
+        score = THRESHOLD_HIGH - 1
+    elif evidence >= THRESHOLD_SUSPICIOUS:
         ra.category = "Suspicious"
-        if av_bad >= AV_SUSPICIOUS_ENGINES and score < THRESHOLD_SUSPICIOUS:
-            ra.rationale.append(f"{av_bad} antivirus engines flag this exact file, so the result is raised to at least Suspicious.")
-        if score >= THRESHOLD_HIGH:
-            ra.rationale.append("Score is above the High Risk threshold, but no single strong indicator was found, so the result is held at Suspicious.")
     elif static.artifact != "android_apk" and (packer or static.artifact in ("binary", "archive")
                                                   or any(r[0] == "Parse error" for r in static.file_details.get("summary", []))):
-        ra.category = "Inconclusive"
-        ra.rationale.append("The file is packed, could not be fully parsed, or is an opaque format, so a low score cannot be trusted without dynamic analysis.")
+        ra.category, ra.decided_by = "Inconclusive", "incomplete"
+        notes.append("The file is packed, could not be fully parsed, or is an opaque format, so a low score cannot be trusted without dynamic analysis.")
     elif static.artifact == "android_apk" and (packer or not static.dex_files):
-        ra.category = "Inconclusive"
-        ra.rationale.append("The app's code is packed/hidden (or no DEX code was found), so a low score cannot be trusted without deeper or dynamic analysis.")
+        ra.category, ra.decided_by = "Inconclusive", "incomplete"
+        notes.append("The app's code is packed/hidden (or no DEX code was found), so a low score cannot be trusted without deeper or dynamic analysis.")
     else:
         ra.category = "Low Risk Observed"
 
-    ra.rationale.insert(0, f"Score {score}/100 from {len(ra.contributions)} weighted evidence items "
+    # 2) External verdicts on this exact file may only RAISE the category. When they do, the score moves to that
+    #    category's threshold and the reason is recorded; when the evidence already agrees, they are corroboration.
+    external_high = None
+    if sandbox_score is not None and sandbox_score >= 8:
+        external_high = ("sandbox", f"an existing {dynamic.provider} sandbox report rated this sample {sandbox_score}/10")
+    elif av_high:
+        external_high = ("antivirus", f"{av_bad} of {av_total} antivirus engines flag this exact file (SHA-256 match)")
+    if external_high and ra.category != "High Risk":
+        ra.decided_by, reason = external_high
+        ra.category, score = "High Risk", max(evidence, THRESHOLD_HIGH)
+    elif external_high:
+        notes.append(f"Corroborated: {external_high[1]}.")
+    elif av_bad >= AV_SUSPICIOUS_ENGINES and ra.category in ("Low Risk Observed", "Inconclusive"):
+        ra.decided_by, reason = "antivirus", f"{av_bad} of {av_total} antivirus engines flag this exact file"
+        ra.category, score = "Suspicious", THRESHOLD_SUSPICIOUS
+        notes.clear()  # the low-score caveat no longer applies
+    if ra.decided_by == "held":
+        ra.adjustment = (f"The evidence adds up to {evidence}/100, but no single strong indicator was found, "
+                         f"so the result is held at Suspicious and the score is capped at {score}.")
+    ra.rationale.extend(notes)
+
+    if reason:
+        level = "High Risk" if ra.category == "High Risk" else "at least Suspicious"
+        ra.adjustment = (f"Escalated to {level} because {reason}."
+                         + (f" The file's own evidence scored {evidence}/100, so the score is raised to the {score} threshold."
+                            if score != evidence else ""))
+    ra.score = score
+    ra.rationale.insert(0, f"Evidence score {evidence}/100 from {len(ra.contributions)} weighted evidence items "
                            f"(High Risk >= {THRESHOLD_HIGH} with a strong indicator; Suspicious >= {THRESHOLD_SUSPICIOUS}).")
+    if ra.adjustment:
+        ra.rationale.insert(1, ra.adjustment)
     if not google_enabled:
         ra.rationale.append("Google Play cross-verification was off; identity evidence was not considered.")
     elif google is not None and google.status in ("no_matching_listing", "verification_unavailable", "inconclusive"):

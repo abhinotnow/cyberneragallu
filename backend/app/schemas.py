@@ -203,8 +203,11 @@ class RiskContribution(BaseModel):
 
 class RiskAssessment(BaseModel):
     category: RiskCategory = "Inconclusive"
-    score: int = 0
+    score: int = 0                      # final score, always inside the band of `category` (Low <30, Suspicious 30-59, High 60+)
     max_score: int = 100
+    evidence_score: int = 0             # capped sum of the weighted evidence, before any escalation or hold
+    decided_by: Literal["evidence", "antivirus", "sandbox", "held", "incomplete"] = "evidence"
+    adjustment: Optional[str] = None    # plain-language reason whenever score/category differ from the evidence alone
     contributions: list[RiskContribution] = Field(default_factory=list)
     category_points: dict[str, float] = Field(default_factory=dict)
     evidence_ids: list[str] = Field(default_factory=list)

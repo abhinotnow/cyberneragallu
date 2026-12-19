@@ -125,6 +125,9 @@ def build_evidence_package(result: AnalysisResult) -> dict[str, Any]:
         "risk_assessment": {
             "category": ra.category if ra else "Inconclusive",
             "score": ra.score if ra else 0,
+            "evidence_score": ra.evidence_score if ra else 0,
+            "decided_by": ra.decided_by if ra else "evidence",
+            "adjustment": ra.adjustment if ra else None,
             "top_contributions": [{"evidence_id": c.evidence_id, "points": c.points, "title": c.title} for c in (ra.contributions[:10] if ra else [])],
             "rationale": ra.rationale if ra else [],
         },

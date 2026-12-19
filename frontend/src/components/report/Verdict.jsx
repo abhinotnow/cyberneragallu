@@ -91,8 +91,14 @@ export default function Verdict({ job }) {
           </div>
           <p className="mt-4 max-w-[62ch] text-[17px] leading-relaxed text-ink">{rep.non_technical.headline}</p>
           <div className="mt-7 max-w-[560px]"><RiskScale score={ra.score} category={ra.category} /></div>
-          <p className="mt-3 max-w-[62ch] text-[12.5px] text-ink-3">
-            {ra.contributions.length} weighted evidence item{ra.contributions.length === 1 ? '' : 's'}. {ra.rationale.find((x) => /escalat|held at|cannot be trusted|raised/.test(x)) || ''}
+          {ra.adjustment && (
+            <p className="mt-5 max-w-[64ch] border-l-2 border-ink pl-3 text-[13.5px] leading-relaxed text-ink">
+              <span className="font-medium">Why this category. </span>{ra.adjustment}
+            </p>
+          )}
+          <p className="mt-3 max-w-[64ch] text-[12.5px] text-ink-3">
+            Evidence score {ra.evidence_score ?? ra.score} from {ra.contributions.length} weighted item{ra.contributions.length === 1 ? '' : 's'}.
+            {' '}{ra.rationale.find((x) => x.startsWith('Corroborated') || x.includes('cannot be trusted')) || ''}
           </p>
         </div>
         <dl className="self-start border-t border-rule lg:border-t-0 lg:border-l lg:pl-8">

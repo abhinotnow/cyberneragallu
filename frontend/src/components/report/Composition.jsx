@@ -32,7 +32,8 @@ export default function Composition({ ra, isFile, onOpen }) {
           ))}
         </ul>
         <p className="mt-4 text-[12px] text-ink-3 num">
-          Category totals {fmt(sum)}; final score {ra.score} after caps and escalation rules.
+          Evidence score {fmt(sum)} after category caps.
+          {ra.evidence_score != null && ra.score !== ra.evidence_score && ` Final score ${ra.score}: ${ra.decided_by === 'held' ? 'held at Suspicious' : 'raised by an external verdict'} (see the verdict above).`}
         </p>
       </div>
       <div>

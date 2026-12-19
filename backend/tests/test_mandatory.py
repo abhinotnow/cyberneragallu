@@ -305,7 +305,9 @@ def test_dynamic_virustotal_completed(monkeypatch):
     import httpx
     _mock_http(monkeypatch, handler)
     res = dynamic.run_dynamic_lookup("a" * 64)
-    assert res.status == "completed" and res.provider == "VirusTotal" and res.score == 10.0
+    assert res.status == "completed" and res.provider == "VirusTotal"
+    # the antivirus ratio is reputation, reported as counts; VirusTotal gives no sandbox verdict score
+    assert res.score is None and (res.av_malicious, res.av_total) == (30, 60)
     assert res.family == ["trojan.banker/anubis"]
     assert {f.capability for f in res.findings} >= {"dyn:av_reputation", "dyn:network", "dyn:mitre:T1417"}
     assert all(f.evidence_id.startswith("DYN-") for f in res.findings)
@@ -518,7 +520,13 @@ def test_iot_loader_stub_and_av_escalation():
         Finding(evidence_id="DYN-001", type="dynamic", severity="critical", title="Antivirus reputation: 12/63", description="",
                 source="virustotal", capability="dyn:av_reputation", weight=21.2)])
     online = risk.evaluate(st, dyn, None, False)
-    assert online.category == "High Risk" and any("12/63 antivirus engines" in r for r in online.rationale)
+    # the file's own evidence already reaches High, so the AV match is recorded as corroboration, not an escalation
+    assert online.category == "High Risk" and online.decided_by == "evidence" and online.score == online.evidence_score >= 60
+    assert any(r.startswith("Corroborated: 12 of 63 antivirus engines") for r in online.rationale) and online.adjustment is None
+    # without the static behaviour evidence, the same AV consensus escalates and says so
+    bare = risk.evaluate(st.model_copy(update={"findings": []}), dyn, None, False)
+    assert bare.category == "High Risk" and bare.decided_by == "antivirus" and bare.score == 60 > bare.evidence_score
+    assert "12 of 63 antivirus engines" in bare.adjustment
     few = dyn.model_copy(update={"av_malicious": 3, "findings": []})
     clean_st = st.model_copy(update={"findings": []})
     assert risk.evaluate(clean_st, few, None, False).category == "Suspicious"
