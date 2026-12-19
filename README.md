@@ -36,25 +36,6 @@ flowchart TD
 
 ---
 
-## Integration & Verification Status
-
-Full test logs: [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) · Scoring weights & rules: [docs/RISK_SCORING.md](docs/RISK_SCORING.md)
-
-| Component | Status | Verification |
-|---|---|---|
-| **Static Analysis (Androguard)** | ✅ Working | Manifest, permissions, components, certificates, DEX indicators, URLs/IPs, packers |
-| **Static Analysis (MobSF REST)** | ✅ Working | Tested live against MobSF in Docker (`:8008`); merges findings when `MOBSF_URL` + `MOBSF_API_KEY` are set |
-| **Google Play Cross-Verification** | ✅ Working | Tested offline (fakes) and live 3× against `play.google.com` |
-| **Transparent Risk Engine** | ✅ Working | Documented weights, category caps, and de-duplication |
-| **LLM Explanation (Gemini / Claude)** | ✅ Working | Tested live with Gemini (both modes + multimodal icon comparison); Claude path mock-tested; falls back on quota/timeout (`LLM_TIMEOUT`, `LLM_THINKING`, `LLM_FALLBACK_MODELS`) |
-| **Dynamic Hash Lookup** | ✅ Working | SHA-256 lookup only (VirusTotal → Hybrid Analysis → Triage; APK never uploaded). VirusTotal tested live; Hybrid Analysis & Triage mock-tested |
-| **Any-File Static Engine** | ✅ Working | ELF (`pyelftools`), PE (`pefile`), Office macros (`oletools`), PDF, scripts, archives; tested with unit tests + MalwareBazaar Mirai MIPS sample |
-| **React UI & Exports** | ✅ Working | Real-time stage progress, Simple/Technical views, side-by-side icons, toggle-and-reanalyse, 6-page PDF & JSON downloads |
-| **Automated Test Suite** | ✅ Passing | `pytest`: 15 mandatory tests + extended input/PDF tests passing offline |
-| **Docker Image / Compose** | ⚠️ Written | `Dockerfile` and `docker-compose.yml` provided, not yet built |
-
----
-
 ## Run Locally (Windows PowerShell)
 
 > On macOS/Linux, replace `.venv\Scripts\python` with `.venv/bin/python`.
